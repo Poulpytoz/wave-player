@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import ImageIO
 import UIKit
 
@@ -18,6 +19,8 @@ struct LocalTrack: Codable {
     let libraryFolderId: String
     let libraryFolderName: String
     var replayGain: LocalReplayGain? = nil
+    var contentDigest: String? = nil
+    var trackNo: Int? = nil
 }
 
 struct LocalPlaylist: Codable {
@@ -36,16 +39,24 @@ struct LocalIndex: Codable {
     var queue: [String] = []
     var index = 0
     var position = 0.0
+    var currentPlaySeconds: Double?
+    var currentPlayCounted: Bool?
+    var longTrackPositions: [String: Double]?
     var repeatMode: String?
     var shuffle: Bool?
     var unshuffledQueue: [String]?
     var listening: [String: LocalListeningStats]?
+    var dailyListening: [String: [String: DailyListening]]?
     var searchHistory: [String]?
     var disliked: Set<String>?
     var preferences: LocalPreferences?
-    var playbackRate: Float?
     var equalizer: LocalEqualizer?
     var bookmarks: [String: [LocalBookmark]]?
+}
+
+struct DailyListening: Codable {
+    var seconds = 0.0
+    var plays = 0
 }
 
 struct LocalBookmark: Codable {
@@ -65,6 +76,8 @@ struct LocalPreferences: Codable {
     var coverBackdrop = true
     var countedAfterPercent: Int?
     var crossfadeSeconds: Int?
+    var manualCrossfade: Bool?
+    var hideShortTracks: Bool?
     var gapless: Bool?
     var replayGainMode: String?
 }
@@ -169,11 +182,23 @@ struct LocalLibrary {
         }
     }
 
-    func importDocuments(_ urls: [URL]) -> (tracks: [LocalTrack], failures: [String]) {
+    func importDocuments(_ urls: [URL], existing: [LocalTrack])
+        -> (tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         var tracks: [LocalTrack] = []
         var failures: [String] = []
+        var duplicates = 0
+        let fingerprints = ImportFingerprints(existing: existing)
+        func add(_ url: URL, path: String? = nil, folder: String? = nil) throws {
+            do {
+                let track = try copyTrack(url, relativePath: path, folderName: folder, fingerprints: fingerprints)
+                tracks.append(track)
+                if let digest = track.contentDigest { fingerprints.known.insert(digest) }
+            } catch ImportError.duplicate {
+                duplicates += 1
+            }
+        }
         for source in urls {
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
@@ -182,7 +207,7 @@ struct LocalLibrary {
                 guard values.isSymbolicLink != true else { throw ImportError.unsupported }
                 if values.isDirectory == true {
                     let name = source.lastPathComponent
-                    let startCount = tracks.count + failures.count
+                    let startCount = tracks.count + failures.count + duplicates
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
                         failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
@@ -197,51 +222,76 @@ struct LocalLibrary {
                                   Self.formats.contains(file.pathExtension.lowercased()) else { continue }
                             let relative = file.pathComponents.dropFirst(source.pathComponents.count)
                             let path = ([name] + Array(relative)).joined(separator: "/")
-                            tracks.append(try copyTrack(file, relativePath: path, folderName: name))
+                            try add(file, path: path, folder: name)
                         } catch {
                             failures.append(file.lastPathComponent + " (" + error.localizedDescription + ")")
                         }
                     }
-                    if tracks.count + failures.count == startCount {
+                    if tracks.count + failures.count + duplicates == startCount {
                         failures.append(name + " (aucun fichier audio compatible)")
                     }
                 } else {
-                    tracks.append(try copyTrack(source))
+                    try add(source)
                 }
             } catch {
                 failures.append(source.lastPathComponent + " (" + error.localizedDescription + ")")
             }
         }
-        return (tracks, failures)
+        return (tracks, duplicates, failures, fingerprints.recovered)
     }
 
     func waveform(for track: LocalTrack, isCancelled: () -> Bool) throws -> [Float] {
-        let cache = audioURL(track).deletingLastPathComponent().appendingPathComponent("waveform-v1.json")
+        let barCount = 240
+        let cache = audioURL(track).deletingLastPathComponent().appendingPathComponent("waveform-v2.json")
         if let data = try? Data(contentsOf: cache), let peaks = try? JSONDecoder().decode([Float].self, from: data),
-           peaks.count == 256 { return peaks }
+           peaks.count == barCount { return peaks }
         let file = try AVAudioFile(forReading: audioURL(track), commonFormat: .pcmFormatFloat32, interleaved: false)
         let length = file.length
         guard length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16384) else {
             throw ImportError.unsupported
         }
-        var peaks = [Float](repeating: 0, count: 256)
+        let windowSize = max(1, Int((file.processingFormat.sampleRate * 0.05).rounded()))
+        var windows: [Double] = []
+        var energy = 0.0
+        var frames = 0
         var offset: AVAudioFramePosition = 0
         while offset < length {
             if isCancelled() { throw CancellationError() }
             try file.read(into: buffer, frameCount: AVAudioFrameCount(min(length - offset, 16384)))
             guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { break }
             for frame in 0..<Int(buffer.frameLength) {
-                let bin = min(255, Int(Double(offset + Int64(frame)) * 256 / Double(length)))
+                var mono = 0.0
                 for channel in 0..<Int(buffer.format.channelCount) {
-                    let sample = abs(samples[channel][frame])
-                    if sample.isFinite { peaks[bin] = max(peaks[bin], sample) }
+                    let sample = samples[channel][frame]
+                    if sample.isFinite { mono += Double(sample) }
+                }
+                mono /= Double(buffer.format.channelCount)
+                energy += mono * mono
+                frames += 1
+                if frames == windowSize {
+                    windows.append(energy / Double(frames))
+                    energy = 0
+                    frames = 0
                 }
             }
             offset += Int64(buffer.frameLength)
         }
         guard offset > 0 else { throw ImportError.unsupported }
+        if frames > 0 { windows.append(energy / Double(frames)) }
+        let stride = Double(windows.count) / Double(barCount)
+        var peaks = (0..<barCount).map { index -> Float in
+            let start = Double(index) * stride
+            let end = Double(index + 1) * stride
+            var sum = 0.0
+            for window in Int(start)..<min(windows.count, Int(ceil(end))) {
+                let weight = min(end, Double(window + 1)) - max(start, Double(window))
+                sum += windows[window] * weight
+            }
+            return Float(sqrt(sum / (end - start)))
+        }
         if let maxPeak = peaks.max(), maxPeak > 0 { peaks = peaks.map { $0 / maxPeak } }
         if let data = try? JSONEncoder().encode(peaks) { try? data.write(to: cache, options: .atomic) }
+        try? FileManager.default.removeItem(at: cache.deletingLastPathComponent().appendingPathComponent("waveform-v1.json"))
         return peaks
     }
 
@@ -255,7 +305,8 @@ struct LocalLibrary {
         return nil
     }
 
-    private func copyTrack(_ source: URL, relativePath: String? = nil, folderName: String? = nil) throws -> LocalTrack {
+    private func copyTrack(_ source: URL, relativePath: String?, folderName: String?,
+                           fingerprints: ImportFingerprints) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
         let id = UUID().uuidString
@@ -269,15 +320,21 @@ struct LocalLibrary {
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             var coordinationError: NSError?
             var copyError: Error?
+            var digest: String?
             NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
                 do {
-                    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ImportError.unsupported }
+                    let hash = try ImportFingerprints.digest(of: url)
+                    if let size = values.fileSize { fingerprints.indexExisting(size: size, library: self) }
+                    guard !fingerprints.known.contains(hash) else { throw ImportError.duplicate }
                     try FileManager.default.copyItem(at: url, to: destination)
+                    digest = hash
                 } catch { copyError = error }
             }
             if let copyError { throw copyError }
             if let coordinationError { throw coordinationError }
+            guard let digest else { throw ImportError.unsupported }
             try FileManager.default.setAttributes(
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
 
@@ -285,12 +342,6 @@ struct LocalLibrary {
             guard player.duration.isFinite, player.duration > 0 else { throw ImportError.unsupported }
             let asset = AVURLAsset(url: destination)
             let metadata = asset.commonMetadata
-            let allMetadata = asset.metadata
-            func tag(_ key: AVMetadataIdentifier, in items: [AVMetadataItem]? = nil) -> String? {
-                let value = AVMetadataItem.metadataItems(from: items ?? metadata, filteredByIdentifier: key).first?.stringValue?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return value?.isEmpty == false ? value : nil
-            }
 
             var cover: String?
             if let data = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first?.dataValue,
@@ -299,25 +350,77 @@ struct LocalLibrary {
                 try jpeg.write(to: coverURL(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 cover = "/cover/" + id
             }
-            let artist = tag(.commonIdentifierArtist) ?? "Artiste inconnu"
-            let albumArtist = tag(.iTunesMetadataAlbumArtist, in: allMetadata)
-                ?? tag(.id3MetadataBand, in: allMetadata) ?? artist
             let size = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            return LocalTrack(id: id, title: tag(.commonIdentifierTitle) ?? source.deletingPathExtension().lastPathComponent,
-                artist: artist, album: tag(.commonIdentifierAlbumName) ?? "Album inconnu", albumArtist: albumArtist,
-                genre: (tag(.id3MetadataContentType, in: allMetadata) ?? tag(.commonIdentifierType)).map { [$0] } ?? [],
+            let track = LocalTrack(id: id, title: source.deletingPathExtension().lastPathComponent,
+                artist: "Artiste inconnu", album: "Album inconnu", albumArtist: "Artiste inconnu", genre: [],
                 duration: player.duration, relPath: relativePath ?? source.lastPathComponent, filename: filename,
                 size: size, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
                 libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports",
-                replayGain: LocalReplayGain(url: destination))
+                replayGain: LocalReplayGain(url: destination), contentDigest: digest)
+            return refreshedTags(for: track, asset: asset)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
     }
+
+    func refreshedTags(for track: LocalTrack, asset: AVURLAsset? = nil) -> LocalTrack {
+        let asset = asset ?? AVURLAsset(url: audioURL(track))
+        let common = asset.commonMetadata
+        let metadata = asset.metadata
+        func tag(_ key: AVMetadataIdentifier, in items: [AVMetadataItem]) -> String? {
+            let text = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: key).first?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text?.isEmpty == false ? text : nil
+        }
+        var updated = track
+        updated.title = tag(.commonIdentifierTitle, in: common) ?? track.title
+        updated.artist = tag(.commonIdentifierArtist, in: common) ?? track.artist
+        updated.album = tag(.commonIdentifierAlbumName, in: common) ?? track.album
+        updated.albumArtist = tag(.iTunesMetadataAlbumArtist, in: metadata)
+            ?? tag(.id3MetadataBand, in: metadata) ?? (track.albumArtist == track.artist ? updated.artist : track.albumArtist)
+        if let genre = tag(.id3MetadataContentType, in: metadata) ?? tag(.commonIdentifierType, in: common) {
+            updated.genre = [genre]
+        }
+        if let number = tag(.id3MetadataTrackNumber, in: metadata)?.split(separator: "/").first.flatMap({ Int($0) }), number > 0 {
+            updated.trackNo = number
+        }
+        return updated
+    }
 }
 
 private enum ImportError: LocalizedError {
     case unsupported
+    case duplicate
     var errorDescription: String? { "Format audio non pris en charge." }
+}
+
+private final class ImportFingerprints {
+    var known: Set<String>
+    private var legacyBySize: [Int: [LocalTrack]]
+    private(set) var recovered: [String: String] = [:]
+
+    init(existing: [LocalTrack]) {
+        known = Set(existing.compactMap(\.contentDigest))
+        legacyBySize = Dictionary(grouping: existing.filter { $0.contentDigest == nil }, by: \.size)
+    }
+
+    func indexExisting(size: Int, library: LocalLibrary) {
+        for track in legacyBySize.removeValue(forKey: size) ?? [] {
+            if let hash = try? Self.digest(of: library.audioURL(track)) {
+                known.insert(hash)
+                recovered[track.id] = hash
+            }
+        }
+    }
+
+    static func digest(of url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let block = try file.read(upToCount: 1_048_576), !block.isEmpty {
+            hash.update(data: block)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 }

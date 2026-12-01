@@ -17,6 +17,14 @@
         <key>CFBundleIconFiles</key><array><string>WaveIcon60</string></array>
     </dict></dict>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array><dict>
+        <key>CFBundleTypeName</key><string>Fichier audio</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string>
+        <key>LSHandlerRank</key><string>Alternate</string>
+        <key>LSItemContentTypes</key><array><string>public.audio</string></array>
+    </dict></array>
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UILaunchScreen</key><dict/>

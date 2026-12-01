@@ -8,6 +8,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var message = ""
     private var audio: AVAudioPlayer?
     private var fadingAudio: AVAudioPlayer?
+    private var fadeEndTimer: Timer?
     private var scheduledAudio: (id: String, player: AVAudioPlayer)?
     private var replayGainCache: [String: LocalReplayGain] = [:]
     private(set) var segmentLoop: LocalLoop?
@@ -16,20 +17,19 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var preparedAudio: AVAudioPlayer?
     private var equalizedAudio: EqualizedAudioPlayer?
     private var resumeAfterInterruption = false
-    private var resumeAfterRouteChange = false
+    private var disconnectedHeadphones: Set<String> = []
+    private static let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
     private var timer: Timer?
-    private var sleepTimer: Timer?
-    private(set) var sleepDeadline: Date?
     private var lastSave = Date()
     private var artwork: MPMediaItemArtwork?
     private var countedCurrentPlay = false
     private var listenedSeconds = 0.0
     private var previousTick = Date()
+    private var lastStatisticsDay: String?
     var changed: (() -> Void)?
     var progress: ((Double) -> Void)?
     var playing: Bool { equalizedAudio?.playing ?? (audio?.isPlaying == true) }
     var equalizer: LocalEqualizer { state.equalizer ?? LocalEqualizer() }
-    var playbackRate: Float { state.playbackRate ?? 1 }
     var preferences: LocalPreferences { state.preferences ?? LocalPreferences() }
     var canAdvance: Bool { upcomingIndex != nil }
     var upcomingTrackId: String? {
@@ -49,6 +49,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         self.library = library
         state = try library.load()
         super.init()
+        if current != nil {
+            listenedSeconds = state.currentPlaySeconds ?? 0
+            countedCurrentPlay = state.currentPlayCounted ?? false
+        }
         library.cleanUnindexedMedia(state)
         UIApplication.shared.isIdleTimerDisabled = preferences.keepScreenOn
         configureCommands()
@@ -56,12 +60,18 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         center.addObserver(self, selector: #selector(interruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(saveOnBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(saveOnBackground), name: UIApplication.willTerminateNotification, object: nil)
+        if let track = current { artwork = loadArtwork(track) }
+        publish()
     }
 
     @objc private func saveOnBackground() { persist() }
 
     private func persist() {
+        rememberLongTrackPosition()
         state.position = position
+        state.currentPlaySeconds = listenedSeconds
+        state.currentPlayCounted = countedCurrentPlay
         do {
             try library.save(state)
             lastSave = Date()
@@ -71,13 +81,30 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func addImports(_ tracks: [LocalTrack], failures: [String]) {
+    private func rememberLongTrackPosition() {
+        guard let track = current, track.duration >= 1200 else { return }
+        let seconds = position
+        if seconds >= 10, seconds < track.duration - 10 {
+            if state.longTrackPositions == nil { state.longTrackPositions = [:] }
+            state.longTrackPositions?[track.id] = seconds
+        } else {
+            state.longTrackPositions?.removeValue(forKey: track.id)
+        }
+    }
+
+    func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String]) {
         let original = state
+        if !recoveredDigests.isEmpty {
+            for index in state.tracks.indices {
+                if let digest = recoveredDigests[state.tracks[index].id] { state.tracks[index].contentDigest = digest }
+            }
+        }
         state.tracks += tracks
         state.position = position
         do {
             try library.save(state)
             message = "\(tracks.count) morceau(x) importé(s)."
+            if duplicates > 0 { message += " \(duplicates) doublon(s) ignoré(s)." }
             if !failures.isEmpty { message += " Échec pour \(failures.count) fichier(s) : " + failures.joined(separator: " · ") }
         } catch {
             state = original
@@ -300,6 +327,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             next.favoriteDates?.removeValue(forKey: id)
             next.listening?.removeValue(forKey: id)
             next.bookmarks?.removeValue(forKey: id)
+            next.longTrackPositions?.removeValue(forKey: id)
         }
         next.playlists = next.playlists.map { playlist in
             LocalPlaylist(id: playlist.id, name: playlist.name, trackIds: playlist.trackIds.filter { !removed.contains($0) },
@@ -310,6 +338,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         next.unshuffledQueue?.removeAll { removed.contains($0) }
         next.index = min(next.index, max(0, next.queue.count - 1))
         next.position = removesCurrent ? 0 : position
+        if removesCurrent {
+            next.currentPlaySeconds = nil
+            next.currentPlayCounted = nil
+        }
         do {
             try library.save(next)
             if removesCurrent {
@@ -320,7 +352,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 equalizedAudio?.stop(at: 0)
                 audio = nil
                 equalizedAudio = nil
-                resumeAfterRouteChange = false
+                disconnectedHeadphones.removeAll()
                 resumeAfterInterruption = false
                 segmentLoop = nil
                 artwork = nil
@@ -339,10 +371,11 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         switch key {
         case "resumeHeadphones":
             settings.resumeHeadphones = enabled
-            if !enabled { resumeAfterRouteChange = false }
         case "keepScreenOn": settings.keepScreenOn = enabled
         case "lockScreenArtwork": settings.lockScreenArtwork = enabled
         case "coverBackdrop": settings.coverBackdrop = enabled
+        case "manualCrossfade": settings.manualCrossfade = enabled
+        case "hideShortTracks": settings.hideShortTracks = enabled
         case "gapless": settings.gapless = enabled
         default: return
         }
@@ -364,7 +397,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             cancelScheduledAudio()
         }
         if (settings.crossfadeSeconds ?? 0) == 0 { stopCrossfade() }
-        if !settings.resumeHeadphones { resumeAfterRouteChange = false }
+        if !settings.resumeHeadphones { disconnectedHeadphones.removeAll() }
         state.preferences = settings
         if let track = current {
             let volume = playbackVolume(for: track)
@@ -405,37 +438,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         return Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
     }
 
-    func setSleepTimer(minutes: Int) {
-        guard [0, 5, 15, 30, 45, 60, 90].contains(minutes) else { return }
-        sleepTimer?.invalidate()
-        sleepTimer = nil
-        sleepDeadline = nil
-        if minutes > 0 {
-            let deadline = Date().addingTimeInterval(Double(minutes) * 60)
-            sleepDeadline = deadline
-            let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
-                _ = self?.stopForSleepTimer()
-            }
-            sleepTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
-        changed?()
-    }
-
-    private func stopForSleepTimer() -> Bool {
-        guard let deadline = sleepDeadline, deadline <= Date() else { return false }
-        sleepTimer?.invalidate()
-        sleepTimer = nil
-        sleepDeadline = nil
-        pause()
-        return true
-    }
-
-    func play(_ id: String, in queue: [String]) {
+    func play(_ id: String, in queue: [String], preserveOrder: Bool = false) {
         let known = Set(state.tracks.map(\.id))
         guard known.contains(id) else { return }
+        rememberLongTrackPosition()
         state.queue = queue.filter { known.contains($0) }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
+        if preserveOrder { state.shuffle = false }
         if state.shuffle == true {
             state.unshuffledQueue = state.queue
             if let first = state.queue.firstIndex(of: id) { state.queue.remove(at: first) }
@@ -443,7 +452,31 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         } else {
             state.unshuffledQueue = nil
         }
-        jump(to: state.queue.firstIndex(of: id) ?? 0)
+        jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0, rememberCurrent: false)
+    }
+
+    func applyScannedTags(_ scanned: [LocalTrack], original: [LocalTrack]) {
+        let previous = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        let refreshed = Dictionary(uniqueKeysWithValues: scanned.map { ($0.id, $0) })
+        var count = 0
+        for index in state.tracks.indices {
+            let track = state.tracks[index]
+            guard let before = previous[track.id], let after = refreshed[track.id],
+                  track.title == before.title, track.artist == before.artist, track.album == before.album,
+                  track.albumArtist == before.albumArtist, track.genre == before.genre, track.trackNo == before.trackNo else { continue }
+            guard track.title != after.title || track.artist != after.artist || track.album != after.album ||
+                  track.albumArtist != after.albumArtist || track.genre != after.genre || track.trackNo != after.trackNo else { continue }
+            state.tracks[index].title = after.title
+            state.tracks[index].artist = after.artist
+            state.tracks[index].album = after.album
+            state.tracks[index].albumArtist = after.albumArtist
+            state.tracks[index].genre = after.genre
+            state.tracks[index].trackNo = after.trackNo
+            count += 1
+        }
+        message = "\(count) titre(s) mis à jour."
+        persist()
+        publish()
     }
 
     func setRepeat(_ mode: String) {
@@ -454,20 +487,45 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func addToPlaylist(_ id: String, playlistId: String, name: String) {
-        guard state.tracks.contains(where: { $0.id == id }) else { return }
+        addToPlaylist([id], playlistId: playlistId, name: name)
+    }
+
+    func addToPlaylist(_ ids: [String], playlistId: String, name: String) {
+        let known = Set(state.tracks.map(\.id))
+        var seen = Set<String>()
+        let selected = ids.filter { known.contains($0) && seen.insert($0).inserted }
+        guard !selected.isEmpty else { return }
         let date = ISO8601DateFormatter().string(from: Date())
-        if let index = state.playlists.firstIndex(where: { $0.id == playlistId }) {
-            let playlist = state.playlists[index]
-            guard !playlist.trackIds.contains(id) else { return }
-            state.playlists[index] = LocalPlaylist(id: playlist.id, name: playlist.name,
-                trackIds: playlist.trackIds + [id], createdAt: playlist.createdAt, updatedAt: date)
+        var next = state
+        let added: Int
+        if !playlistId.isEmpty {
+            guard let index = next.playlists.firstIndex(where: { $0.id == playlistId }) else { return }
+            let playlist = next.playlists[index]
+            let existing = Set(playlist.trackIds)
+            let additions = selected.filter { !existing.contains($0) }
+            guard !additions.isEmpty else {
+                message = "La playlist contient déjà les titres sélectionnés."
+                changed?()
+                return
+            }
+            added = additions.count
+            next.playlists[index] = LocalPlaylist(id: playlist.id, name: playlist.name,
+                trackIds: playlist.trackIds + additions, createdAt: playlist.createdAt, updatedAt: date)
         } else {
             let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { return }
-            state.playlists.append(LocalPlaylist(id: UUID().uuidString, name: String(title.prefix(100)),
-                trackIds: [id], createdAt: date, updatedAt: date))
+            added = selected.count
+            next.playlists.append(LocalPlaylist(id: UUID().uuidString, name: String(title.prefix(100)),
+                trackIds: selected, createdAt: date, updatedAt: date))
         }
-        persist()
+        next.position = position
+        do {
+            try library.save(next)
+            state = next
+            message = "\(added) titre(s) ajouté(s) à la playlist."
+        } catch {
+            message = "Impossible d’enregistrer la playlist."
+        }
         changed?()
     }
 
@@ -524,17 +582,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         if current?.id == id, let image = UIImage(data: jpeg) {
             artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
-        persist()
-        publish()
-    }
-
-    func setPlaybackRate(_ rate: Float) {
-        guard [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2].contains(rate) else { return }
-        stopCrossfade()
-        cancelScheduledAudio()
-        state.playbackRate = rate
-        audio?.rate = rate
-        equalizedAudio?.setRate(rate)
         persist()
         publish()
     }
@@ -596,12 +643,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     @discardableResult
     func next() -> Bool {
         guard let upcomingIndex else { return false }
-        return jump(to: upcomingIndex)
+        return manualJump(to: upcomingIndex)
     }
 
     @discardableResult
-    func jump(to index: Int) -> Bool {
+    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
+        if rememberCurrent { rememberLongTrackPosition() }
         stopCrossfade()
         cancelScheduledAudio()
         segmentLoop = nil
@@ -611,7 +659,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         equalizedAudio = nil
         artwork = nil
         state.index = index
-        state.position = 0
+        state.position = startAt
         countedCurrentPlay = false
         listenedSeconds = 0
         return resume()
@@ -619,8 +667,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     @discardableResult
     func resume() -> Bool {
-        if stopForSleepTimer() { return false }
-        resumeAfterRouteChange = false
+        disconnectedHeadphones.removeAll()
         guard let track = current else { return false }
         do {
             let session = AVAudioSession.sharedInstance()
@@ -630,7 +677,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if equalizer.enabled, audio == nil {
                 do {
                     if equalizedAudio == nil {
-                        let player = try EqualizedAudioPlayer(url: library.audioURL(track), settings: equalizer, rate: playbackRate)
+                        let player = try EqualizedAudioPlayer(url: library.audioURL(track), settings: equalizer)
                         player.finished = { [weak self, weak player] in
                             guard let self, let player, self.equalizedAudio === player else { return }
                             self.finishTrack(success: true)
@@ -687,8 +734,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func configureAudio(_ player: AVAudioPlayer) {
         player.delegate = self
-        player.enableRate = true
-        player.rate = playbackRate
         player.currentTime = state.position < player.duration ? state.position : 0
         if let track = current { player.volume = playbackVolume(for: track) }
     }
@@ -705,31 +750,58 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
               let outgoing = audio, let incoming = preparedAudio, let index = upcomingIndex,
               index != state.index, audioPreparation?.id == state.queue[index],
               let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return }
-        let rate = Double(playbackRate)
-        let remaining = (outgoing.duration - outgoing.currentTime) / rate
-        let duration = min(configuredDuration, min(outgoing.duration, incoming.duration) / (2 * rate))
+        let remaining = outgoing.duration - outgoing.currentTime
+        let duration = min(configuredDuration, min(outgoing.duration, incoming.duration) / 2)
         guard remaining > 0.1, remaining <= duration else { return }
+        _ = crossfade(from: outgoing, to: incoming, track: track, index: index, duration: remaining)
+    }
+
+    private func manualJump(to index: Int) -> Bool {
+        guard state.queue.indices.contains(index) else { return false }
+        let start = index == state.index ? 0 : (state.longTrackPositions?[state.queue[index]] ?? 0)
+        guard preferences.manualCrossfade == true, !equalizer.enabled, playing,
+              index != state.index, let outgoing = audio,
+              let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return jump(to: index, startAt: start) }
+        stopCrossfade()
+        cancelScheduledAudio()
+        let prepared = audioPreparation?.id == track.id ? preparedAudio : nil
+        guard let incoming = prepared ?? (try? AVAudioPlayer(contentsOf: library.audioURL(track))) else { return jump(to: index, startAt: start) }
+        let duration = min(0.35, outgoing.duration - outgoing.currentTime, (incoming.duration - start) / 2)
+        guard duration > 0.05, crossfade(from: outgoing, to: incoming, track: track, index: index, duration: duration, startAt: start)
+            else { return jump(to: index, startAt: start) }
+        return true
+    }
+
+    private func crossfade(from outgoing: AVAudioPlayer, to incoming: AVAudioPlayer,
+                           track: LocalTrack, index: Int, duration: Double, startAt: Double = 0) -> Bool {
         discardAudioPreparation()
         incoming.delegate = self
-        incoming.rate = playbackRate
-        incoming.currentTime = 0
+        incoming.currentTime = startAt
         incoming.volume = 0
-        guard incoming.play() else { return }
+        guard incoming.play() else { return false }
+        rememberLongTrackPosition()
+        segmentLoop = nil
         fadingAudio = outgoing
         audio = incoming
-        outgoing.setVolume(0, fadeDuration: remaining)
-        incoming.setVolume(playbackVolume(for: track), fadeDuration: remaining)
+        outgoing.setVolume(0, fadeDuration: duration)
+        incoming.setVolume(playbackVolume(for: track), fadeDuration: duration)
+        let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in self?.stopCrossfade() }
+        fadeEndTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
         state.index = index
-        state.position = 0
+        state.position = startAt
         countedCurrentPlay = false
         listenedSeconds = 0
         previousTick = Date()
         artwork = loadArtwork(track)
         persist()
         publish()
+        return true
     }
 
     private func stopCrossfade() {
+        fadeEndTimer?.invalidate()
+        fadeEndTimer = nil
         guard let outgoing = fadingAudio else { return }
         fadingAudio = nil
         outgoing.stop()
@@ -746,11 +818,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
               let index = upcomingIndex, index != state.index,
               audioPreparation?.id == state.queue[index],
               let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return }
-        let remaining = (outgoing.duration - outgoing.currentTime) / Double(playbackRate)
+        let remaining = outgoing.duration - outgoing.currentTime
         guard remaining >= 0.06, remaining <= 1.25 else { return }
         incoming.delegate = self
         incoming.volume = playbackVolume(for: track)
-        incoming.rate = playbackRate
         incoming.currentTime = 0
         preparedAudio = nil
         if incoming.play(atTime: outgoing.deviceCurrentTime + remaining) {
@@ -803,8 +874,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.audioPreparation?.token == token, self.playing,
                       self.upcomingTrackId == id, let player else { return }
-                player.enableRate = true
-                player.rate = self.playbackRate
                 if player.prepareToPlay() { self.preparedAudio = player }
             }
         }
@@ -813,7 +882,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     func pause() {
         stopCrossfade()
         cancelScheduledAudio()
-        resumeAfterRouteChange = false
+        disconnectedHeadphones.removeAll()
         resumeAfterInterruption = false
         audio?.pause()
         if let equalizedAudio { equalizedAudio.stop(at: equalizedAudio.position) }
@@ -845,8 +914,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     @discardableResult
     func previous() -> Bool {
-        if state.index == 0 { return seek(0) }
-        return jump(to: state.index - 1)
+        guard state.queue.indices.contains(state.index) else { return false }
+        if position >= 3 || state.index == 0 { return seek(0) }
+        return manualJump(to: state.index - 1)
     }
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -864,18 +934,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func finishTrack(success flag: Bool) {
         stopCrossfade()
-        if stopForSleepTimer() { return }
         if flag, promoteScheduledAudio() { return }
         cancelScheduledAudio()
         if flag {
+            if let track = current { state.longTrackPositions?.removeValue(forKey: track.id) }
             if let loop = segmentLoop { seek(loop.start); resume(); return }
             if state.repeatMode == "one" { jump(to: state.index); return }
-            if state.repeatMode != "stop", canAdvance { next(); return }
+            if state.repeatMode != "stop", let upcomingIndex { jump(to: upcomingIndex); return }
         }
         audio = nil
         equalizedAudio = nil
         state.position = 0
         stopTimer()
+        countedCurrentPlay = false
+        listenedSeconds = 0
         if !flag { message = "La lecture du morceau a été interrompue par une erreur audio." }
         persist()
         publish()
@@ -890,7 +962,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         previousTick = Date()
         let next = Timer(timeInterval: segmentLoop == nil ? 0.5 : 0.1, repeats: true) { [weak self] _ in
             guard let self, self.playing else { return }
-            if self.stopForSleepTimer() { return }
             self.recordListening()
             if let loop = self.segmentLoop, self.position >= loop.end {
                 self.seek(loop.start)
@@ -910,7 +981,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let now = Date()
         let elapsed = min(1, max(0, now.timeIntervalSince(previousTick)))
         previousTick = now
-        listenedSeconds += elapsed * Double(playbackRate)
+        listenedSeconds += elapsed
         var stats = state.listening?[track.id] ?? LocalListeningStats(trackId: track.id,
             playCount: 0, lastPlayedAt: "", totalSeconds: 0)
         stats.totalSeconds += elapsed
@@ -923,10 +994,32 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         if state.listening == nil { state.listening = [:] }
         state.listening?[track.id] = stats
+        if elapsed > 0 { recordDailyListening(track.id, at: now, seconds: elapsed, counted: reachedThreshold) }
         if reachedThreshold {
             persist()
             changed?()
         }
+    }
+
+    private func recordDailyListening(_ id: String, at date: Date, seconds: Double, counted: Bool) {
+        let calendar = Calendar(identifier: .gregorian)
+        func dayKey(_ date: Date) -> String {
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        }
+        let day = dayKey(date)
+        if lastStatisticsDay != day {
+            lastStatisticsDay = day
+            if let cutoff = calendar.date(byAdding: .day, value: -29, to: date) {
+                let firstDay = dayKey(cutoff)
+                state.dailyListening = state.dailyListening?.filter { $0.key >= firstDay }
+            }
+        }
+        if state.dailyListening == nil { state.dailyListening = [:] }
+        var stats = state.dailyListening?[day]?[id] ?? DailyListening()
+        stats.seconds += seconds
+        if counted { stats.plays += 1 }
+        state.dailyListening?[day, default: [:]][id] = stats
     }
 
     private func stopTimer() {
@@ -940,7 +1033,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         prepareUpcomingAudio()
         let commands = MPRemoteCommandCenter.shared()
-        commands.previousTrackCommand.isEnabled = current != nil
+        let hasTrack = current != nil
+        commands.playCommand.isEnabled = hasTrack
+        commands.pauseCommand.isEnabled = hasTrack
+        commands.togglePlayPauseCommand.isEnabled = hasTrack
+        commands.changePlaybackPositionCommand.isEnabled = hasTrack
+        commands.previousTrackCommand.isEnabled = hasTrack
         commands.nextTrackCommand.isEnabled = canAdvance
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -949,8 +1047,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: track.artist,
+            MPNowPlayingInfoPropertyExternalContentIdentifier: track.id,
             MPMediaItemPropertyAlbumTitle: track.album, MPMediaItemPropertyPlaybackDuration: track.duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: position, MPNowPlayingInfoPropertyPlaybackRate: playing ? playbackRate : 0,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1 : 0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: state.index, MPNowPlayingInfoPropertyPlaybackQueueCount: state.queue.count
         ]
         if preferences.lockScreenArtwork, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
@@ -960,6 +1059,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func configureCommands() {
         let commands = MPRemoteCommandCenter.shared()
+        commands.skipForwardCommand.isEnabled = false
+        commands.skipBackwardCommand.isEnabled = false
+        commands.seekForwardCommand.isEnabled = false
+        commands.seekBackwardCommand.isEnabled = false
         func bind(_ command: MPRemoteCommand, _ execute: @escaping (LocalPlayer) -> Bool) {
             command.addTarget { [weak self] _ in
                 guard let self else { return .commandFailed }
@@ -967,7 +1070,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 return success ? .success : .commandFailed
             }
         }
-        bind(commands.playCommand) { $0.resume() }
+        bind(commands.playCommand) { $0.playing || $0.resume() }
         bind(commands.pauseCommand) { $0.pause(); return true }
         bind(commands.togglePlayPauseCommand) { player in
             if player.playing { player.pause(); return true }
@@ -1007,14 +1110,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if reason == .oldDeviceUnavailable, self.timer != nil {
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+            let headphones = Set(outputs.filter { Self.headphonePorts.contains($0.portType) }.map(\.uid))
+            let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let oldHeadphones = Set((previous?.outputs ?? []).filter { Self.headphonePorts.contains($0.portType) }.map(\.uid))
+            if reason == .oldDeviceUnavailable, !oldHeadphones.isEmpty,
+               oldHeadphones.isDisjoint(with: headphones), self.timer != nil {
                 self.pause()
-                self.resumeAfterRouteChange = self.preferences.resumeHeadphones
-            } else if reason == .newDeviceAvailable, self.resumeAfterRouteChange {
-                let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
-                if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { headphonePorts.contains($0.portType) }) {
-                    self.resume()
-                }
+                if self.preferences.resumeHeadphones { self.disconnectedHeadphones = oldHeadphones }
+            } else if reason == .newDeviceAvailable, !self.disconnectedHeadphones.isDisjoint(with: headphones) {
+                self.resume()
             }
         }
     }

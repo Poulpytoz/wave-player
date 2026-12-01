@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Clock, Compass, Download, Folder, Heart, History, ListMusic, Pause, Play, Plus, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, SlidersHorizontal, ThumbsDown, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Compass, Download, Folder, GripVertical, Heart, History, ListMusic, Pause, Play, Plus, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, X } from 'lucide-react';
 import { Library, type LibraryView } from '../src/components/Library';
 import { formatTime } from '../src/lib/format';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../src/types/music';
 import { EqualizerPanel, type EqualizerSettings } from './EqualizerPanel';
+import { ListeningStatistics, type DailyListening } from './ListeningStatistics';
 import '../src/styles.css';
 import './mobile.css';
 
 type Snapshot = {
+  rescanning?: boolean;
+  openPlayer?: boolean;
   tracks: Track[];
   favorites: string[];
   favoriteDates?: Record<string, string>;
@@ -25,9 +28,7 @@ type Snapshot = {
   listening: Record<string, ListeningTrackStats>;
   searchHistory: string[];
   disliked: string[];
-  sleepDeadline?: number;
   preferences: Record<PreferenceKey, boolean> & { countedAfterPercent?: number; crossfadeSeconds?: number; replayGainMode?: string };
-  playbackRate: number;
   equalizer: EqualizerSettings;
   importing: boolean;
   message: string;
@@ -37,6 +38,7 @@ declare global {
   interface Window {
     waveState: (state: Snapshot) => void;
     waveProgress: (seconds: number) => void;
+    waveStatistics: (daily: DailyListening) => void;
     wavePeaks: (result: { id: string; peaks?: number[] }) => void;
     waveLyrics: (result: { id: string; text?: string }) => void;
     webkit?: { messageHandlers: { wave: { postMessage: (message: object) => void } } };
@@ -54,7 +56,7 @@ const collectionCards = [
 ] as const;
 type CollectionId = (typeof collectionCards)[number]['id'];
 const searchScopes = [
-  ['all', 'Tout'], ['title', 'Titres'], ['artist', 'Artistes'], ['album', 'Albums'], ['folder', 'Dossiers'],
+  ['all', 'Tout'], ['title', 'Titres'], ['artist', 'Artistes'], ['albumArtist', 'Artistes de l’album'], ['album', 'Albums'], ['folder', 'Dossiers'],
 ] as const;
 type SearchScope = (typeof searchScopes)[number][0];
 const preferenceFields = [
@@ -63,6 +65,8 @@ const preferenceFields = [
   ['lockScreenArtwork', 'Afficher la pochette sur l’écran verrouillé'],
   ['coverBackdrop', 'Estomper la pochette en arrière-plan'],
   ['gapless', 'Enchaîner sans pause (lecture standard)'],
+  ['manualCrossfade', 'Fondu sur Précédent et Suivant (lecture standard)'],
+  ['hideShortTracks', 'Masquer les titres de moins de 30 secondes'],
 ] as const;
 type PreferenceKey = (typeof preferenceFields)[number][0];
 const trackFields = [
@@ -78,18 +82,57 @@ const queueTrack = (track: Track) => send('enqueue', { id: track.id });
 const queueSelection = (ids: string[]) => send('enqueueSelection', { ids });
 const deleteSelection = (ids: string[]) => send('deleteTracks', { ids });
 
+function PlaylistAddForm({ playlists, onAdd, onCancel }: {
+  playlists: Playlist[];
+  onAdd: (playlistId: string, name: string) => void;
+  onCancel?: () => void;
+}) {
+  const [target, setTarget] = useState('');
+  const [name, setName] = useState('');
+  const playlistId = playlists.some(playlist => playlist.id === target) ? target : '';
+  return <form className="offline-playlist" onSubmit={event => {
+    event.preventDefault();
+    const title = name.trim();
+    if (!playlistId && !title) return;
+    onAdd(playlistId, title);
+    setName('');
+  }}>
+    <select aria-label="Playlist" value={playlistId} onChange={event => setTarget(event.target.value)}>
+      <option value="">Nouvelle playlist</option>
+      {playlists.map(playlist => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
+    </select>
+    {!playlistId && <input aria-label="Nom de la nouvelle playlist" placeholder="Nom"
+      maxLength={100} value={name} onChange={event => setName(event.target.value)} />}
+    <button type="submit" disabled={!playlistId && !name.trim()}>Ajouter</button>
+    {onCancel && <button type="button" onClick={onCancel}>Annuler</button>}
+  </form>;
+}
+
 function trackFolder(track: Track) {
   const parents = track.relPath.split('/').slice(0, -1);
   return parents.length ? parents : [track.libraryFolderName || 'Imports'];
 }
 
-function displayPeaks(peaks: number[]) {
-  const count = Math.min(56, peaks.length);
-  return Array.from({ length: count }, (_, index) => {
-    const start = Math.floor(index * peaks.length / count);
-    const end = Math.floor((index + 1) * peaks.length / count);
-    return Math.max(...peaks.slice(start, end));
-  });
+function shuffled<T>(items: T[]) {
+  const result = [...items];
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [result[index], result[other]] = [result[other], result[index]];
+  }
+  return result;
+}
+
+function albumKey(track: Track) {
+  return JSON.stringify([track.albumArtist, track.album]);
+}
+
+function waveformPath(peaks: number[]) {
+  const step = 480 / peaks.length;
+  return peaks.map((peak, index) => {
+    const height = Math.max(1, Math.min(1, peak) * 92);
+    const width = step * 0.66;
+    return `M${index * step},${(96 - height) / 2}h${width}v${height}h-${width}Z`;
+  }).join('');
 }
 
 function pointerPosition(event: PointerEvent<HTMLInputElement>, duration: number) {
@@ -126,14 +169,18 @@ function Wave() {
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [folder, setFolder] = useState<string[] | null>(null);
-  const [waveform, setWaveform] = useState<{ id: string; peaks?: number[] }>();
+  const [trackCategory, setTrackCategory] = useState<{ field: 'artist' | 'album' | 'albumArtist' | 'genre'; value: string; label: string }>();
+  const [waveforms, setWaveforms] = useState<Map<string, { id: string; peaks?: number[] }>>(() => new Map());
   const [seekPreview, setSeekPreview] = useState<{ id: string; seconds: number }>();
   const seekPointer = useRef<number | null>(null);
-  const [clock, setClock] = useState(() => Date.now());
-  const [showSleepTimer, setShowSleepTimer] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [statisticsOpen, setStatisticsOpen] = useState(false);
+  const [dailyListening, setDailyListening] = useState<DailyListening>();
   const [loopStart, setLoopStart] = useState<{ trackId: string; seconds: number }>();
-  const [equalizerOpen, setEqualizerOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const playerPanel = useRef<HTMLElement>(null);
+  const closingAnimation = useRef<Animation | null>(null);
+  const trackDirection = useRef<'next' | 'previous'>('next');
   const [lyrics, setLyrics] = useState<Record<string, string | null>>({});
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const gesture = useRef<{
@@ -144,23 +191,39 @@ function Wave() {
   const [collection, setCollection] = useState<CollectionId | null>(null);
   const [playlistName, setPlaylistName] = useState('');
   const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const scrollTop = window.scrollY;
+    document.documentElement.classList.add('offline-player-open');
+    return () => {
+      document.documentElement.classList.remove('offline-player-open');
+      window.scrollTo(0, scrollTop);
+    };
+  }, [expanded]);
   const [queueOpen, setQueueOpen] = useState(false);
-  const [targetPlaylist, setTargetPlaylist] = useState('');
-  const [newPlaylist, setNewPlaylist] = useState('');
+  const [revealTrack, setRevealTrack] = useState(0);
+  const [revealQueue, setRevealQueue] = useState(0);
+  const queuePanel = useRef<HTMLDetailsElement>(null);
+  const queueDrag = useRef<{ pointer: number; index: number; id: string } | null>(null);
+  const [queueDrop, setQueueDrop] = useState<number>();
+  const [playlistSelection, setPlaylistSelection] = useState<string[]>();
+  const playlistSelectionPanel = useRef<HTMLElement>(null);
   const [managedPlaylistId, setManagedPlaylistId] = useState('');
   const [renamePlaylist, setRenamePlaylist] = useState('');
   const [confirmPlaylistDelete, setConfirmPlaylistDelete] = useState(false);
   const currentId = state?.queue[state.index];
   const tracksById = useMemo(() => new Map(state?.tracks.map(track => [track.id, track])), [state?.tracks]);
   const audioSize = useMemo(() => (state?.tracks ?? []).reduce((total, track) => total + track.size, 0), [state?.tracks]);
-  const peaks = useMemo(() => waveform && waveform.id === currentId && waveform.peaks?.length
-    ? displayPeaks(waveform.peaks) : undefined, [waveform, currentId]);
+  const waveform = currentId ? waveforms.get(currentId) : undefined;
+  const peaks = waveform?.peaks;
+  const wavePath = useMemo(() => peaks?.length ? waveformPath(peaks) : '', [peaks]);
   const searching = query.trim().length > 0;
   const searchTerms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
   const matchesSearch = useCallback((track: Track) => {
     const fields = {
       title: track.title,
-      artist: `${track.artist} ${track.albumArtist}`,
+      artist: track.artist,
+      albumArtist: track.albumArtist,
       album: track.album,
       folder: trackFolder(track).join(' '),
     };
@@ -169,11 +232,17 @@ function Wave() {
       : fields[searchScope]);
     return searchTerms.every(term => text.includes(term));
   }, [searchScope, searchTerms]);
+  const visibleLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
+    (!state?.preferences.hideShortTracks || track.duration >= 30) &&
+    (!trackCategory || (trackCategory.field === 'album' ? albumKey(track) === trackCategory.value
+      : trackCategory.field === 'genre' ? track.genre.includes(trackCategory.value)
+      : track[trackCategory.field] === trackCategory.value))),
+  [state?.tracks, state?.preferences.hideShortTracks, trackCategory]);
   const folders = useMemo(() => {
     const children = new Map<string, number>();
     const tracks: Track[] = [];
     const subtree: Track[] = [];
-    for (const track of state?.tracks ?? []) {
+    for (const track of visibleLibrary) {
       if (!folder) { tracks.push(track); continue; }
       const path = trackFolder(track);
       if (!folder.every((part, index) => part === path[index])) continue;
@@ -183,10 +252,10 @@ function Wave() {
       if (!child || searching) tracks.push(track);
     }
     return { tracks, subtree, children: [...children].sort(([a], [b]) => a.localeCompare(b, 'fr')) };
-  }, [state?.tracks, folder, searching]);
+  }, [visibleLibrary, folder, searching]);
   const groups = useMemo(() => groupTracks(folders.tracks), [folders.tracks]);
   const collections = useMemo(() => {
-    const tracks = state?.tracks ?? [];
+    const tracks = visibleLibrary;
     const favorites = new Set(state?.favorites);
     const disliked = new Set(state?.disliked);
     const recentlyPlayed = tracks.filter(track => (state?.listening[track.id]?.playCount ?? 0) > 0);
@@ -204,19 +273,55 @@ function Wave() {
       rediscover: recentlyPlayed.filter(track => !disliked.has(track.id) && Date.parse(lastPlayed(track)) <= rediscoveryDate)
         .sort((a, b) => lastPlayed(a).localeCompare(lastPlayed(b))),
     };
-  }, [state?.tracks, state?.favorites, state?.favoriteDates, state?.listening, state?.disliked]);
+  }, [visibleLibrary, state?.favorites, state?.favoriteDates, state?.listening, state?.disliked]);
   const collectionToPlay = useMemo(() => collection ? collections[collection].filter(matchesSearch) : [],
     [collection, collections, matchesSearch]);
+  const searchCategories = useMemo(() => {
+    if (!searching || !['artist', 'albumArtist', 'album'].includes(searchScope)) return [];
+    const field = searchScope as 'artist' | 'albumArtist' | 'album';
+    const categories = new Map<string, { field: typeof field; value: string; label: string }>();
+    for (const track of folders.tracks) {
+      if (!matchesSearch(track)) continue;
+      const value = field === 'album' ? albumKey(track) : track[field];
+      categories.set(value, { field, value, label: field === 'album' ? `${track.album} · ${track.albumArtist}` : track[field] });
+    }
+    return [...categories.values()].sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+  }, [searching, searchScope, folders.tracks, matchesSearch]);
   const nextTracks = useMemo(() => state?.queue.slice(state.index + 1) ?? [], [state?.queue, state?.index]);
+
+  useEffect(() => {
+    if (playlistSelection) playlistSelectionPanel.current?.scrollIntoView({ block: 'center' });
+  }, [playlistSelection]);
+
+  useEffect(() => {
+    if (!revealTrack) return;
+    document.querySelector('.offline-wave .track-row.current')?.scrollIntoView({ block: 'center' });
+  }, [revealTrack]);
+
+  useEffect(() => {
+    if (!revealQueue) return;
+    queuePanel.current?.scrollIntoView({ block: 'start' });
+  }, [revealQueue]);
 
   useEffect(() => {
     window.waveState = (next) => {
       setState(next);
+      if (next.openPlayer) setExpanded(true);
       setPosition(next.position);
       if (seekPointer.current === null) setSeekPreview(undefined);
     };
     window.waveProgress = setPosition;
-    window.wavePeaks = setWaveform;
+    window.waveStatistics = setDailyListening;
+    window.wavePeaks = result => setWaveforms(previous => {
+      const recent = new Map(previous);
+      recent.delete(result.id);
+      recent.set(result.id, result);
+      if (recent.size > 8) {
+        const oldest = recent.keys().next();
+        if (!oldest.done) recent.delete(oldest.value);
+      }
+      return recent;
+    });
     window.waveLyrics = result => setLyrics(previous => ({ ...previous, [result.id]: result.text ?? null }));
     send('ready');
     const refresh = () => { if (!document.hidden) send('ready'); };
@@ -225,17 +330,17 @@ function Wave() {
   }, []);
 
   useEffect(() => {
+    if (!statisticsOpen) return;
+    send('statistics');
+    const timer = window.setInterval(() => { if (!document.hidden) send('statistics'); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [statisticsOpen]);
+
+  useEffect(() => {
     seekPointer.current = null;
     setSeekPreview(undefined);
     if (currentId) send('waveform', { id: currentId });
   }, [currentId]);
-
-  useEffect(() => {
-    if (!expanded || !state?.sleepDeadline) return;
-    setClock(Date.now());
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [expanded, state?.sleepDeadline]);
 
   const saveSearch = useCallback((value: string) => {
     if (value.trim()) send('saveSearch', { query: value });
@@ -258,11 +363,55 @@ function Wave() {
   const start = loopStart && loopStart.trackId === currentId ? loopStart.seconds : undefined;
   const bookmarks = state.bookmarks ?? [];
   const managedPlaylist = state.playlists.find(playlist => playlist.id === managedPlaylistId);
-  const sleepRemaining = state.sleepDeadline ? Math.max(0, Math.ceil(state.sleepDeadline - clock / 1000)) : 0;
+  const waveProgress = current?.duration ? Math.max(0, Math.min(480, 480 * displayPosition / current.duration)) : 0;
   const toggle = () => send(state.playing ? 'pause' : 'resume');
+  const dismissPlayer = () => {
+    if (closingAnimation.current) return;
+    const panel = playerPanel.current;
+    if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setExpanded(false);
+      return;
+    }
+    const animation = panel.animate([{ opacity: 1, transform: 'translateY(0)' },
+      { opacity: 0, transform: 'translateY(36px)' }], { duration: 210, easing: 'ease-out', fill: 'forwards' });
+    closingAnimation.current = animation;
+    void animation.finished.then(() => {
+      setExpanded(false);
+      animation.cancel();
+      closingAnimation.current = null;
+    }, () => { closingAnimation.current = null; });
+  };
+  const changeTrack = (direction: 'next' | 'previous') => {
+    trackDirection.current = direction;
+    send(direction);
+  };
+  const queueRowAt = (event: PointerEvent<HTMLButtonElement>) => {
+    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-queue-index]');
+    return row && queuePanel.current?.contains(row) ? Number(row.dataset.queueIndex) : undefined;
+  };
+  const dragQueue = (event: PointerEvent<HTMLButtonElement>) => {
+    if (queueDrag.current?.pointer !== event.pointerId) return;
+    const list = event.currentTarget.closest('ol');
+    const bounds = list?.getBoundingClientRect();
+    if (list && bounds) {
+      if (event.clientY < bounds.top + 26) list.scrollTop -= 14;
+      if (event.clientY > bounds.bottom - 26) list.scrollTop += 14;
+    }
+    setQueueDrop(queueRowAt(event));
+  };
+  const endQueueDrag = (event: PointerEvent<HTMLButtonElement>, commit: boolean) => {
+    const source = queueDrag.current;
+    if (!source || source.pointer !== event.pointerId) return;
+    queueDrag.current = null;
+    setQueueDrop(undefined);
+    const destination = commit ? queueRowAt(event) : undefined;
+    if (destination !== undefined && destination !== source.index) {
+      send('editQueue', { id: source.id, index: source.index, destination });
+    }
+  };
   const startGesture = (event: PointerEvent<HTMLDivElement>) => {
     if (!event.isPrimary || event.button !== 0) return;
-    const scroll = event.currentTarget.closest<HTMLElement>('.offline-player-expanded');
+    const scroll = event.currentTarget.closest<HTMLElement>('.offline-player-scroll');
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll, scrollTop: scroll?.scrollTop ?? 0 };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -286,7 +435,12 @@ function Wave() {
   const resetGesture = (event: PointerEvent<HTMLDivElement>) => {
     if (gesture.current?.id !== event.pointerId) return;
     gesture.current = null;
-    event.currentTarget.style.removeProperty('translate');
+    const surface = event.currentTarget;
+    const from = surface.style.translate;
+    surface.style.removeProperty('translate');
+    if (from && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      surface.animate([{ translate: from }, { translate: '0px 0px' }], { duration: 170, easing: 'ease-out' });
+    }
   };
   const finishGesture = (event: PointerEvent<HTMLDivElement>) => {
     const start = gesture.current;
@@ -296,25 +450,40 @@ function Wave() {
     resetGesture(event);
     if (start.direction !== 'horizontal' && start.direction !== 'scroll' &&
         start.scrollTop <= 2 && y >= 56 && y > Math.abs(x) * 1.25) {
-      setExpanded(false);
+      dismissPlayer();
     } else if (start.direction !== 'dismiss' && start.direction !== 'scroll' &&
         Math.abs(x) >= 48 && Math.abs(x) > Math.abs(y) * 1.25) {
-      if (x < 0) send('previous');
-      else if (state.canAdvance) send('next');
+      if (x < 0) changeTrack('previous');
+      else if (state.canAdvance) changeTrack('next');
     }
   };
-  const playTracks = (tracks: Track[], random: boolean) => {
-    const queue = tracks.map(track => track.id);
-    if (random) {
-      for (let index = queue.length - 1; index > 0; index--) {
-        const other = Math.floor(Math.random() * (index + 1));
-        [queue[index], queue[other]] = [queue[other], queue[index]];
-      }
-    }
+  const playTracks = (tracks: Track[], random: boolean, preserveOrder = random) => {
+    const queue = (random ? shuffled(tracks) : tracks).map(track => track.id);
     if (queue[0]) {
-      send('play', { id: queue[0], queue });
+      send('play', { id: queue[0], queue, preserveOrder });
       setExpanded(true);
     }
+  };
+  const playGroups = (tracks: Track[], mode: 'album' | 'folder') => {
+    const groups = new Map<string, Track[]>();
+    for (const track of tracks) {
+      const key = mode === 'album' ? albumKey(track) : JSON.stringify(trackFolder(track));
+      const group = groups.get(key) ?? [];
+      group.push(track);
+      groups.set(key, group);
+    }
+    playTracks(shuffled([...groups.values()]).flatMap(group => group.sort((a, b) =>
+      (a.discNo ?? 0) - (b.discNo ?? 0) || (a.trackNo ?? 0) - (b.trackNo ?? 0) ||
+      a.relPath.localeCompare(b.relPath, 'fr', { numeric: true }))), false, true);
+  };
+  const openCategory = (category?: NonNullable<typeof trackCategory>, path: string[] | null = null) => {
+    setTrackCategory(category);
+    setFolder(path);
+    setCollection(null);
+    setView('tracks');
+    setQuery('');
+    setHistoryOpen(false);
+    if (expanded) dismissPlayer();
   };
   const playFolder = (random: boolean) => playTracks(
     [...folders.subtree].sort((a, b) => a.relPath.localeCompare(b.relPath, 'fr', { numeric: true })),
@@ -326,9 +495,29 @@ function Wave() {
     <main className={current ? 'offline-wave offline-wave-has-player' : 'offline-wave'}>
       <header className="offline-header">
         <h1>Wave Player</h1>
-        <button aria-label="Réglages" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}><Settings size={20} /></button>
+        <div className="offline-folder-nav">
+          <button aria-label="Statistiques" aria-expanded={statisticsOpen} onClick={() => {
+            setStatisticsOpen(!statisticsOpen);
+            setSettingsOpen(false);
+          }}><AudioLines size={20} /></button>
+          <button aria-label="Réglages" aria-expanded={settingsOpen} onClick={() => {
+            setSettingsOpen(!settingsOpen);
+            setStatisticsOpen(false);
+          }}><Settings size={20} /></button>
+        </div>
       </header>
+      {statisticsOpen && <ListeningStatistics daily={dailyListening} tracks={tracksById} />}
       {settingsOpen && <section className="offline-settings" aria-label="Réglages de Wave Player">
+        <details className="offline-equalizer-settings">
+          <summary>Égaliseur</summary>
+          <EqualizerPanel key={JSON.stringify(state.equalizer)} settings={state.equalizer}
+            onApply={value => send('equalizer', value)} />
+        </details>
+        <div className="offline-settings-actions">
+          <button disabled={state.rescanning || !state.tracks.length} onClick={() => send('rescanTags')}>
+            {state.rescanning ? 'Lecture des tags…' : 'Relire les tags de la collection'}
+          </button>
+        </div>
         {preferenceFields.map(([key, title]) => <label key={key}>
           <span>{title}</span>
           <input type="checkbox" checked={state.preferences[key] ?? false}
@@ -382,7 +571,7 @@ function Wave() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       }}>
         <Search size={18} aria-hidden="true" />
-        <input type="search" enterKeyHint="search" aria-label="Rechercher dans la bibliothèque" maxLength={160}
+        <input ref={searchInput} type="search" enterKeyHint="search" aria-label="Rechercher dans la bibliothèque" maxLength={160}
           placeholder="Rechercher titre, artiste, album…" value={query} onFocus={() => setHistoryOpen(true)}
           onChange={event => { setQuery(event.target.value); setHistoryOpen(true); }} />
         {searching && <button className="offline-search-clear" type="button" aria-label="Effacer la recherche"
@@ -393,6 +582,12 @@ function Wave() {
         {searchScopes.map(([scope, label]) => <button key={scope} type="button" aria-pressed={searchScope === scope}
           onClick={() => setSearchScope(scope)}>{label}</button>)}
       </nav>}
+      {searchCategories.length > 0 && <div className="offline-folder-nav offline-search-results" aria-label="Catégories trouvées">
+        {searchCategories.map(category => <button key={category.value} onClick={() => {
+          saveSearch(query);
+          openCategory(category);
+        }}>{category.label}</button>)}
+      </div>}
       {historyOpen && !query.trim() && state.searchHistory.length > 0 && (
         <section className="offline-search-history" aria-label="Historique de recherche">
           <div className="offline-history-heading">
@@ -409,16 +604,24 @@ function Wave() {
         </section>
       )}
       <nav className="offline-folder-nav" aria-label="Bibliothèque">
-        <button type="button" aria-pressed={!folder && !collection} onClick={() => { setFolder(null); setCollection(null); }}>
+        <button type="button" aria-pressed={!folder && !collection && !trackCategory} onClick={() => openCategory()}>
           <ListMusic size={17} /> Collection
         </button>
-        <button type="button" aria-pressed={folder !== null} onClick={() => { setFolder([]); setCollection(null); }}>
+        <button type="button" aria-pressed={folder !== null} onClick={() => openCategory(undefined, [])}>
           <Folder size={17} /> Dossiers
         </button>
         <button disabled={state.importing} onClick={() => send(folder ? 'importFolder' : 'import')}>
           <Download size={17} /> {folder ? 'Importer un dossier' : 'Importer'}
         </button>
       </nav>
+      {trackCategory && <div className="offline-folder-nav">
+        <strong>{trackCategory.label}</strong>
+        <button onClick={() => openCategory()}>Toute la collection</button>
+      </div>}
+      {!folder && !collection && !trackCategory && !searching && visibleLibrary.length > 1 && <div className="offline-folder-nav">
+        <button onClick={() => playGroups(visibleLibrary, 'album')}><Shuffle size={16} /> Mélanger les albums</button>
+        <button onClick={() => playGroups(visibleLibrary, 'folder')}><Shuffle size={16} /> Mélanger les dossiers</button>
+      </div>}
       {!folder && <nav className="offline-collections" aria-label="Collections rapides">
         {collectionCards.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-pressed={collection === id}
@@ -448,6 +651,7 @@ function Wave() {
         {folders.subtree.length > 0 && <div className="offline-folder-nav">
           <button onClick={() => playFolder(false)}><Play size={16} /> Lire le dossier</button>
           <button onClick={() => playFolder(true)}><Shuffle size={16} /> Mélanger le dossier</button>
+          {folders.children.length > 0 && <button onClick={() => playGroups(folders.subtree, 'folder')}>Mélanger par dossier</button>}
         </div>}
         {folders.children.map(([name, count]) => (
           <button type="button" className="offline-folder-row" key={name} onClick={() => setFolder([...folder, name])}>
@@ -456,6 +660,14 @@ function Wave() {
         ))}
         {!folders.children.length && !folders.tracks.length && <p>Aucun dossier importé.</p>}
       </section>}
+      {playlistSelection && <section className="offline-playlist-selection" ref={playlistSelectionPanel} aria-label="Ajouter la sélection à une playlist">
+        <strong>{playlistSelection.length} titres à ajouter</strong>
+        <PlaylistAddForm playlists={state.playlists} onCancel={() => setPlaylistSelection(undefined)}
+          onAdd={(playlistId, name) => {
+            send('addSelectionToPlaylist', { ids: playlistSelection, playlistId, name });
+            setPlaylistSelection(undefined);
+          }} />
+      </section>}
       {(!folder || folders.tracks.length > 0) && <Library key={collection ?? folder?.join('/') ?? 'collection'}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
@@ -463,7 +675,8 @@ function Wave() {
         active={collection === 'favorites' || collection === 'most-played' ? collection : folder || collection ? 'tracks' : view}
         query={query} currentTrackId={currentId ?? null} onActive={setView} onQuery={setQuery}
         onPlay={playTrack} onFavorite={favoriteTrack} onPlayNext={queueNext}
-        onAddSelection={queueSelection} onDeleteSelection={deleteSelection} onAddToQueue={queueTrack} />}
+        onAddSelection={queueSelection} onPlaylistSelection={setPlaylistSelection}
+        onDeleteSelection={deleteSelection} onAddToQueue={queueTrack} />}
       {!folder && !collection && view === 'playlists' && state.playlists.length > 0 && (
         <details className="offline-playlist-manager">
           <summary>Gérer les playlists</summary>
@@ -528,23 +741,24 @@ function Wave() {
         </form>
       )}
       {current && (
-        <footer className={expanded ? 'offline-player offline-player-expanded' : 'offline-player'}>
+        <footer ref={playerPanel} className={expanded ? 'offline-player offline-player-expanded' : 'offline-player'}>
           {expanded && current.coverUrl && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
             <img src={current.coverUrl} alt="" draggable={false} />
           </div>}
           {expanded && <div className="offline-player-heading">
-            <button type="button" onClick={() => setExpanded(false)} aria-label="Réduire le lecteur"><ChevronDown /></button>
+            <button type="button" onClick={dismissPlayer} aria-label="Réduire le lecteur"><ChevronDown /></button>
             <span>En cours de lecture</span>
-            <button aria-label="Égaliseur" aria-expanded={equalizerOpen} className="offline-open-eq"
-              onClick={() => setEqualizerOpen(!equalizerOpen)}><SlidersHorizontal size={20} /></button>
           </div>}
+          <div className={expanded ? 'offline-player-scroll' : undefined}>
           {expanded && <div className="offline-swipe-surface" onPointerDown={startGesture} onPointerMove={moveGesture}
             onPointerUp={finishGesture} onPointerCancel={resetGesture} onLostPointerCapture={resetGesture}>
+            <div key={current.id} className={`offline-track-enter offline-track-${trackDirection.current}`}>
             {current.coverUrl
               ? <img className="offline-player-cover" alt="" draggable={false} src={current.coverUrl} />
               : <div className="offline-cover-empty" aria-hidden="true"><AudioLines size={70} strokeWidth={1.2} /></div>}
             <div className="offline-player-title">
               <strong>{current.title}</strong><small>{current.artist}</small>
+            </div>
             </div>
           </div>}
           {!expanded && <div className="offline-now">
@@ -571,34 +785,19 @@ function Wave() {
               <option value="one">Répéter le titre</option>
               <option value="stop">Arrêter après ce titre</option>
             </select>
-            <select aria-label="Vitesse de lecture" value={state.playbackRate}
-              onChange={event => send('rate', { rate: Number(event.target.value) })}>
-              {[0.75, 0.9, 1, 1.1, 1.25, 1.5, 2].map(rate => (
-                <option key={rate} value={rate}>{rate.toLocaleString('fr-FR')}×</option>
-              ))}
-            </select>
-            <button aria-expanded={showSleepTimer} aria-label="Minuterie d’arrêt"
-              onClick={() => setShowSleepTimer(!showSleepTimer)}>
-              <Clock size={18} /> {state.sleepDeadline ? formatTime(sleepRemaining) : 'Minuterie'}
-            </button>
           </div>}
-          {expanded && showSleepTimer && <section className="offline-sleep" aria-label="Arrêt automatique">
-            {[5, 15, 30, 45, 60, 90].map(minutes => <button key={minutes}
-              onClick={() => { setClock(Date.now()); send('sleepTimer', { minutes }); setShowSleepTimer(false); }}>
-              {minutes} min
-            </button>)}
-            {state.sleepDeadline && <button onClick={() => { send('sleepTimer', { minutes: 0 }); setShowSleepTimer(false); }}>
-              Annuler la minuterie
-            </button>}
-          </section>}
           <div className="offline-progress">
-            <span>{formatTime(displayPosition)}</span>
+            <div className="offline-progress-time">
+              {expanded && <button type="button" aria-label="Reculer de 10 secondes" onClick={() => send('skip', { seconds: -10 })}>−10 s</button>}
+              <span>{formatTime(displayPosition)}</span>
+            </div>
             <div className={expanded && peaks ? 'offline-seek offline-seek-wave' : 'offline-seek'}>
-              {expanded && peaks && <div className="offline-waveform" aria-hidden="true">
-                {peaks.map((peak, index) => <i key={index}
-                  className={(index + 0.5) / peaks.length <= displayPosition / current.duration ? 'played' : undefined}
-                  style={{ height: `${Math.max(5, Math.sqrt(peak) * 100)}%` }} />)}
-              </div>}
+              {expanded && wavePath && <svg className="offline-waveform" viewBox="0 0 480 96" preserveAspectRatio="none" aria-hidden="true">
+                <defs><clipPath id="offline-wave-played"><rect width={waveProgress} height="96" /></clipPath></defs>
+                <path d={wavePath} fill="#526284" />
+                <path d={wavePath} fill="#b7d1ff" clipPath="url(#offline-wave-played)" />
+                <line x1={waveProgress} x2={waveProgress} y1="0" y2="96" vectorEffect="non-scaling-stroke" stroke="#b7d1ff" />
+              </svg>}
               {expanded && peaks && current.duration > 0 && <div className="offline-wave-marks" aria-hidden="true">
                 {state.segmentLoop && <span className="offline-loop-range" style={{
                   left: `${state.segmentLoop.start / current.duration * 100}%`,
@@ -643,20 +842,14 @@ function Wave() {
                   if (seekPointer.current === null) send('seek', { position: seconds });
                 }} />
             </div>
-            <span>{formatTime(current.duration)}</span>
+            <div className="offline-progress-time offline-progress-end">
+              <span>{formatTime(current.duration)}</span>
+              {expanded && <button type="button" aria-label="Avancer de 10 secondes" onClick={() => send('skip', { seconds: 10 })}>+10 s</button>}
+            </div>
           </div>
           {expanded && !peaks && <small className="offline-waveform-status" role="status">
             {waveform?.id === current.id ? 'Waveform indisponible pour ce fichier.' : 'Analyse de la waveform…'}
           </small>}
-          {expanded && <div className="offline-transport">
-            <button aria-label="Précédent" onClick={() => send('previous')}><SkipBack fill="currentColor" /></button>
-            <button className="offline-transport-main" aria-label={state.playing ? 'Pause' : 'Lecture'} onClick={toggle}>
-              {state.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-            </button>
-            <button aria-label="Suivant" disabled={!state.canAdvance} onClick={() => send('next')}><SkipForward fill="currentColor" /></button>
-          </div>}
-          {expanded && equalizerOpen && <EqualizerPanel key={JSON.stringify(state.equalizer)} settings={state.equalizer}
-            onApply={value => send('equalizer', value)} />}
           {expanded && <details className="offline-bookmarks">
             <summary>Signets et boucle A–B {state.segmentLoop ? '· active' : ''}</summary>
             <div className="offline-settings-actions">
@@ -690,9 +883,11 @@ function Wave() {
               Choisir une pochette
             </button>
             <dl>
-              <dt>Artiste</dt><dd>{current.artist}</dd>
-              <dt>Album</dt><dd>{current.album}</dd>
-              <dt>Genre</dt><dd>{current.genre.join(', ') || 'Non renseigné'}</dd>
+              <dt>Artiste</dt><dd><button onClick={() => openCategory({ field: 'artist', value: current.artist, label: current.artist })}>{current.artist}</button></dd>
+              <dt>Album</dt><dd><button onClick={() => openCategory({ field: 'album', value: albumKey(current), label: current.album })}>{current.album}</button></dd>
+              <dt>Genre</dt><dd>{current.genre.length ? current.genre.map(genre => <button key={genre}
+                onClick={() => openCategory({ field: 'genre', value: genre, label: genre })}>{genre}</button>) : 'Non renseigné'}</dd>
+              <dt>Dossier</dt><dd><button onClick={() => openCategory(undefined, trackFolder(current))}>{trackFolder(current).slice(-1)[0]}</button></dd>
               <dt>Fichier</dt><dd>{current.relPath}</dd>
             </dl>
             <details className="offline-track-tags">
@@ -711,29 +906,30 @@ function Wave() {
                 <button type="submit">Enregistrer les infos</button>
               </form>
             </details>
-            <form className="offline-playlist" onSubmit={event => {
-              event.preventDefault();
-              if (!targetPlaylist && !newPlaylist.trim()) return;
-              send('addToPlaylist', { id: current.id, playlistId: targetPlaylist, name: newPlaylist.trim() });
-              setNewPlaylist('');
-            }}>
-              <select aria-label="Playlist" value={targetPlaylist} onChange={event => setTargetPlaylist(event.target.value)}>
-                <option value="">Nouvelle playlist</option>
-                {state.playlists.map(playlist => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
-              </select>
-              {!targetPlaylist && <input aria-label="Nom de la nouvelle playlist" placeholder="Nom"
-                maxLength={100} value={newPlaylist} onChange={event => setNewPlaylist(event.target.value)} />}
-              <button type="submit" disabled={!targetPlaylist && !newPlaylist.trim()}>Ajouter</button>
-            </form>
+            <PlaylistAddForm playlists={state.playlists}
+              onAdd={(playlistId, name) => send('addToPlaylist', { id: current.id, playlistId, name })} />
           </details>}
-          {expanded && nextTracks.length > 0 && <details open={queueOpen} onToggle={event => setQueueOpen(event.currentTarget.open)}>
+          {expanded && <details ref={queuePanel} open={queueOpen} onToggle={event => setQueueOpen(event.currentTarget.open)}>
             <summary>À suivre ({nextTracks.length})</summary>
+            {queueOpen && !nextTracks.length && <p>La file d’attente est vide.</p>}
             {queueOpen && <ol>{nextTracks.map((id, index) => {
               const queueIndex = state.index + 1 + index;
               const title = tracksById.get(id)?.title;
-              return <li className="offline-queue-row" key={queueIndex}>
+              return <li className={queueDrop === queueIndex ? 'offline-queue-row offline-queue-drop' : 'offline-queue-row'}
+                data-queue-index={queueIndex} key={queueIndex}>
                 <button onClick={() => send('jump', { index: queueIndex })}>{title}</button>
                 {expanded && <div>
+                  <button type="button" className="offline-queue-grip" aria-label={`Glisser ${title}`}
+                    onPointerDown={event => {
+                      if (!event.isPrimary || event.button !== 0) return;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      queueDrag.current = { pointer: event.pointerId, index: queueIndex, id };
+                    }}
+                    onPointerMove={dragQueue} onPointerUp={event => endQueueDrag(event, true)}
+                    onPointerCancel={event => endQueueDrag(event, false)}
+                    onLostPointerCapture={event => endQueueDrag(event, false)}><GripVertical size={16} /></button>
+                  <button disabled={index === 0} aria-label={`Lire ensuite : ${title}`}
+                    onClick={() => send('editQueue', { id, index: queueIndex, destination: state.index + 1 })}>Ensuite</button>
                   <button disabled={index === 0} aria-label={`Remonter ${title}`}
                     onClick={() => send('editQueue', { id, index: queueIndex, destination: queueIndex - 1 })}><ArrowUp size={16} /></button>
                   <button disabled={index === nextTracks.length - 1} aria-label={`Descendre ${title}`}
@@ -744,6 +940,39 @@ function Wave() {
               </li>;
             })}</ol>}
           </details>}
+          </div>
+          {expanded ? <div className="offline-transport">
+            <button aria-label="Précédent" onClick={() => changeTrack('previous')}><SkipBack fill="currentColor" /></button>
+            <button className="offline-transport-main" aria-label={state.playing ? 'Pause' : 'Lecture'} onClick={toggle}>
+              {state.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+            </button>
+            <button aria-label="Suivant" disabled={!state.canAdvance} onClick={() => changeTrack('next')}><SkipForward fill="currentColor" /></button>
+          </div> : <nav className="offline-player-shortcuts" aria-label="Raccourcis du lecteur">
+            <button type="button" onClick={() => {
+              setCollection(null);
+              setTrackCategory(undefined);
+              setFolder(trackFolder(current));
+              setQuery('');
+              setHistoryOpen(false);
+              setRevealTrack(value => value + 1);
+            }}><Folder size={17} /> Dossier en cours</button>
+            <button type="button" aria-label="Ouvrir la recherche" onClick={() => {
+              setFolder(null);
+              setCollection(null);
+              setTrackCategory(undefined);
+              setView('tracks');
+              setSearchScope('all');
+              setQuery('');
+              setHistoryOpen(true);
+              searchInput.current?.scrollIntoView({ block: 'center' });
+              searchInput.current?.focus({ preventScroll: true });
+            }}><Search size={17} /> Rechercher</button>
+            <button type="button" onClick={() => {
+              setExpanded(true);
+              setQueueOpen(true);
+              setRevealQueue(value => value + 1);
+            }}><ListMusic size={17} /> À suivre</button>
+          </nav>}
         </footer>
       )}
     </main>

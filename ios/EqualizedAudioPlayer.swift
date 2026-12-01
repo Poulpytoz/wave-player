@@ -12,7 +12,6 @@ final class EqualizedAudioPlayer {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let equalizer = AVAudioUnitEQ(numberOfBands: LocalEqualizer.frequencies.count)
-    private let speed = AVAudioUnitTimePitch()
     private var startFrame: AVAudioFramePosition = 0
     private var generation = UUID()
     var finished: (() -> Void)?
@@ -24,7 +23,7 @@ final class EqualizedAudioPlayer {
         return min(duration, Double(startFrame + max(0, frame)) / file.processingFormat.sampleRate)
     }
 
-    init(url: URL, settings: LocalEqualizer, rate: Float) throws {
+    init(url: URL, settings: LocalEqualizer) throws {
         file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         guard format.sampleRate > 0, (1...2).contains(format.channelCount),
@@ -33,10 +32,8 @@ final class EqualizedAudioPlayer {
         }
         engine.attach(node)
         engine.attach(equalizer)
-        engine.attach(speed)
         engine.connect(node, to: equalizer, format: format)
-        engine.connect(equalizer, to: speed, format: format)
-        engine.connect(speed, to: engine.mainMixerNode, format: format)
+        engine.connect(equalizer, to: engine.mainMixerNode, format: format)
         for (index, band) in equalizer.bands.enumerated() {
             let frequency = LocalEqualizer.frequencies[index]
             band.filterType = .parametric
@@ -45,7 +42,6 @@ final class EqualizedAudioPlayer {
             band.bypass = Double(frequency) >= format.sampleRate * 0.45
         }
         configure(settings)
-        setRate(rate)
     }
 
     func configure(_ settings: LocalEqualizer) {
@@ -53,7 +49,6 @@ final class EqualizedAudioPlayer {
         for (band, gain) in zip(equalizer.bands, settings.gains) { band.gain = gain }
     }
 
-    func setRate(_ rate: Float) { speed.rate = rate }
     func setVolume(_ volume: Float) { engine.mainMixerNode.outputVolume = volume }
 
     func play(from seconds: Double) throws {

@@ -38,6 +38,7 @@ interface Props {
   preserveTrackOrder?: boolean;
   allowReverseOrder?: boolean;
   onAddSelection?: (ids: string[]) => void;
+  onPlaylistSelection?: (ids: string[]) => void;
   onDeleteSelection?: (ids: string[]) => void;
   matchesSearch?: (track: Track, query: string) => boolean;
   preservePlaylistOrder?: boolean;
@@ -103,6 +104,7 @@ export const Library = memo(function Library({
   preserveTrackOrder = false,
   allowReverseOrder = false,
   onAddSelection,
+  onPlaylistSelection,
   onDeleteSelection,
   matchesSearch,
   views = webViews,
@@ -339,6 +341,8 @@ export const Library = memo(function Library({
               onAddSelection(selectedIds);
               setSelection(null);
             }}>Ajouter à la file ({selectedIds.length})</button>
+            {onPlaylistSelection && <button type="button" disabled={!selectedIds.length}
+              onClick={() => onPlaylistSelection(selectedIds)}>Ajouter à une playlist ({selectedIds.length})</button>}
             {onDeleteSelection && <button type="button" disabled={!selectedIds.length}
               onClick={() => onDeleteSelection(selectedIds)}>Supprimer ({selectedIds.length})</button>}
           </> : <button type="button" onClick={() => setSelection(new Set())}>Sélectionner</button>)}
