@@ -12,6 +12,7 @@ import './mobile.css';
 
 type Snapshot = {
   rescanning?: boolean;
+  waveformBatch?: { total: number; completed: number; failed: number };
   openPlayer?: boolean;
   tracks: Track[];
   favorites: string[];
@@ -518,10 +519,23 @@ function Wave() {
             onApply={value => send('equalizer', value)} />
         </details>
         <div className="offline-settings-actions">
+          <button disabled={state.importing} onClick={() => send('importFolder')}>
+            Scanner / actualiser des dossiers
+          </button>
+          <button disabled={!state.tracks.length || Boolean(state.waveformBatch && state.waveformBatch.completed < state.waveformBatch.total)}
+            onClick={() => send('generateMissingWaveforms')}>
+            Générer les waveforms manquantes
+          </button>
           <button disabled={state.rescanning || !state.tracks.length} onClick={() => send('rescanTags')}>
             {state.rescanning ? 'Lecture des tags…' : 'Relire les tags de la collection'}
           </button>
         </div>
+        <small>Sélectionne à nouveau les dossiers dans Fichiers pour ajouter leurs nouveaux morceaux.</small>
+        {state.waveformBatch && <div>
+          <progress aria-label="Vérification des waveforms" value={state.waveformBatch.completed} max={state.waveformBatch.total} />
+          <p role="status">{state.waveformBatch.completed} / {state.waveformBatch.total} morceaux vérifiés
+            {state.waveformBatch.failed > 0 && ` · ${state.waveformBatch.failed} en échec`}</p>
+        </div>}
         {preferenceFields.map(([key, title]) => <label key={key}>
           <span>{title}</span>
           <input type="checkbox" checked={state.preferences[key] ?? false}

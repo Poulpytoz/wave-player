@@ -60,6 +60,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var openPlayerOnNextSnapshot = false
     private var importing = false
     private var rescanning = false
+    private var waveformBatch: WaveformBatch?
+    private var pendingWaveformIds: Set<String> = []
     private var pendingAudio: [URL] = []
     private weak var preferencesPicker: UIDocumentPickerViewController?
     private weak var coverPicker: UIDocumentPickerViewController?
@@ -149,6 +151,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
         case "waveform": loadWaveform(id)
+        case "generateMissingWaveforms": generateMissingWaveforms()
         case "statistics":
             if let data = try? JSONEncoder().encode(player.state.dailyListening ?? [:]),
                let json = String(data: data, encoding: .utf8) {
@@ -267,6 +270,14 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         }
     }
 
+    private func generateMissingWaveforms() {
+        guard pendingWaveformIds.isEmpty, !player.state.tracks.isEmpty else { return }
+        pendingWaveformIds = Set(player.state.tracks.map(\.id))
+        waveformBatch = WaveformBatch(total: pendingWaveformIds.count)
+        prepareUpcomingWaveform()
+        sendState()
+    }
+
     func prepareUpcomingWaveform() {
         guard ready, UIApplication.shared.applicationState == .active, waveformRequest == nil else { return }
         if let id = requestedWaveformId, deliveredWaveformId != id,
@@ -278,6 +289,14 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
            !recentWaveforms.contains(where: { $0.id == id }) {
             scheduleWaveform(id)
             return
+        }
+        while let id = pendingWaveformIds.first {
+            if player.state.tracks.contains(where: { $0.id == id }) {
+                scheduleWaveform(id)
+                return
+            }
+            pendingWaveformIds.remove(id)
+            waveformBatch?.completed += 1
         }
         while let id = importedWaveforms.first {
             if player.state.tracks.contains(where: { $0.id == id }) {
@@ -312,7 +331,13 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 if self.requestedWaveformId == id {
                     self.deliverWaveform(result)
                 }
+                let batchAdvanced = self.pendingWaveformIds.remove(id) != nil
+                if batchAdvanced {
+                    self.waveformBatch?.completed += 1
+                    if peaks == nil { self.waveformBatch?.failed += 1 }
+                }
                 self.prepareUpcomingWaveform()
+                if batchAdvanced { self.sendState() }
             }
         }
         waveformQueue.addOperation(operation)
@@ -489,7 +514,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         guard ready else { return }
         let state = player.state
         let snapshot = Snapshot(tracks: state.tracks, favorites: state.favorites, playlists: state.playlists,
-            openPlayer: openPlayerOnNextSnapshot, rescanning: rescanning,
+            openPlayer: openPlayerOnNextSnapshot, rescanning: rescanning, waveformBatch: waveformBatch,
             favoriteDates: state.favoriteDates ?? [:],
             bookmarks: state.queue.indices.contains(state.index) ? state.bookmarks?[state.queue[state.index]] ?? [] : [],
             segmentLoop: player.segmentLoop,
@@ -512,12 +537,19 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 }
 
+private struct WaveformBatch: Encodable {
+    let total: Int
+    var completed = 0
+    var failed = 0
+}
+
 private struct Snapshot: Encodable {
     let tracks: [LocalTrack]
     let favorites: Set<String>
     let playlists: [LocalPlaylist]
     let openPlayer: Bool
     let rescanning: Bool
+    let waveformBatch: WaveformBatch?
     let favoriteDates: [String: String]
     let bookmarks: [LocalBookmark]
     let segmentLoop: LocalLoop?
