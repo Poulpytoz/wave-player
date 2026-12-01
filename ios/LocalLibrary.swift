@@ -295,16 +295,6 @@ struct LocalLibrary {
         return peaks
     }
 
-    func lyrics(for track: LocalTrack) async -> String? {
-        let asset = AVURLAsset(url: audioURL(track))
-        if let value = try? await asset.load(.lyrics) {
-            let lyrics = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !lyrics.isEmpty else { return nil }
-            return String(lyrics.prefix(50000))
-        }
-        return nil
-    }
-
     private func copyTrack(_ source: URL, relativePath: String?, folderName: String?,
                            fingerprints: ImportFingerprints) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()

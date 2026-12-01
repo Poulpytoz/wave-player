@@ -39,6 +39,7 @@ interface Props {
   allowReverseOrder?: boolean;
   onAddSelection?: (ids: string[]) => void;
   onPlaylistSelection?: (ids: string[]) => void;
+  favoriteOnly?: boolean;
   onDeleteSelection?: (ids: string[]) => void;
   matchesSearch?: (track: Track, query: string) => boolean;
   preservePlaylistOrder?: boolean;
@@ -105,6 +106,7 @@ export const Library = memo(function Library({
   allowReverseOrder = false,
   onAddSelection,
   onPlaylistSelection,
+  favoriteOnly = false,
   onDeleteSelection,
   matchesSearch,
   views = webViews,
@@ -211,7 +213,7 @@ export const Library = memo(function Library({
   }, [albumsById, openCollection]);
 
   const playVisibleTrack = (track: Track) => {
-    if (selection) {
+    if (selection && !favoriteOnly) {
       const next = new Set(selection);
       if (next.has(track.id)) next.delete(track.id);
       else next.add(track.id);
@@ -353,7 +355,7 @@ export const Library = memo(function Library({
               className={track.id === currentTrackId ? 'track-row current' : 'track-row'}
               key={track.id}
             >
-              <button className="row-main" aria-pressed={selection ? selection.has(track.id) : undefined}
+              <button className="row-main" aria-pressed={selection && !favoriteOnly ? selection.has(track.id) : undefined}
                 onClick={() => playVisibleTrack(track)}>
                 <span className="track-index">{String(index + 1).padStart(2, '0')}</span>
                 <span className="thumb">
@@ -366,13 +368,23 @@ export const Library = memo(function Library({
                 </span>
               </button>
               <span className="duration">{formatTime(track.duration)}</span>
-              {selection ? <span className="library-track-selection" aria-hidden="true">{selection.has(track.id) ? '✓' : '○'}</span> : <div className="track-actions">
+              {selection ? favoriteOnly ? <button className="library-track-selection"
+                aria-label={`Sélectionner ${track.title}`} aria-pressed={selection.has(track.id)}
+                onClick={() => {
+                  const next = new Set(selection);
+                  if (next.has(track.id)) next.delete(track.id);
+                  else next.add(track.id);
+                  setSelection(next);
+                }}>{selection.has(track.id) ? '✓' : '○'}</button>
+                : <span className="library-track-selection" aria-hidden="true">{selection.has(track.id) ? '✓' : '○'}</span> : <div className="track-actions">
+                {!favoriteOnly && <>
                 <button className="queue-action" onClick={() => onPlayNext(track)} aria-label="Lire ensuite" title="Lire ensuite">
                   <ArrowRightToLine size={16} />
                 </button>
                 <button className="queue-action" onClick={() => onAddToQueue(track)} aria-label="Ajouter a la suite" title="Ajouter a la suite">
                   <ListMusic size={16} />
                 </button>
+                </>}
                 <button className={favoriteSet.has(track.id) ? 'heart active' : 'heart'} onClick={() => onFavorite(track, !favoriteSet.has(track.id))} aria-label="Favori">
                   <Heart size={18} fill={favoriteSet.has(track.id) ? 'currentColor' : 'none'} />
                 </button>

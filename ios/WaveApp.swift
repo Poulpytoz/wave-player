@@ -154,7 +154,6 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                let json = String(data: data, encoding: .utf8) {
                 web.evaluateJavaScript("window.waveStatistics?.(\(json))", completionHandler: nil)
             }
-        case "lyrics": loadLyrics(id)
         case "exportPreferences": exportPreferences()
         case "importPreferences": importPreferences()
         case "exportLibrary": exportBackup(player.libraryBackup(), filename: "WavePlayer-Bibliotheque.json")
@@ -405,17 +404,6 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         }
     }
 
-    private func loadLyrics(_ id: String) {
-        guard let track = player.state.tracks.first(where: { $0.id == id }) else { return }
-        let library = player.library
-        Task { [weak self] in
-            let result = LyricsResult(id: id, text: await library.lyrics(for: track))
-            guard let data = try? JSONEncoder().encode(result), let json = String(data: data, encoding: .utf8) else { return }
-            guard let self, self.ready else { return }
-            _ = try? await self.web.evaluateJavaScript("window.waveLyrics(\(json))")
-        }
-    }
-
     private func readPreferences(_ url: URL) {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let scoped = url.startAccessingSecurityScopedResource()
@@ -552,11 +540,6 @@ private struct Snapshot: Encodable {
 private struct WaveformResult: Encodable {
     let id: String
     let peaks: [Float]?
-}
-
-private struct LyricsResult: Encodable {
-    let id: String
-    let text: String?
 }
 
 private final class WaveAssets: NSObject, WKURLSchemeHandler {
