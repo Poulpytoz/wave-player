@@ -305,7 +305,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             let result = LyricsResult(id: id, text: await library.lyrics(for: track))
             guard let data = try? JSONEncoder().encode(result), let json = String(data: data, encoding: .utf8) else { return }
             guard let self, self.ready else { return }
-            self.web.evaluateJavaScript("window.waveLyrics(\(json))")
+            _ = try? await self.web.evaluateJavaScript("window.waveLyrics(\(json))")
         }
     }
 
