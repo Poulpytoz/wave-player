@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-server
+.env
+.env.*
+!.env.example
+!.env.docker.example
+data
+*.log
+qa/local-data
+qa/audio
+qa/tls
+qa/*.png
+qa/artifacts
+.server.pid
+release
+sessions.json

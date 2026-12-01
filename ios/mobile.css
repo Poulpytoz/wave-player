@@ -1,0 +1,24 @@
+html, body, #root { height: 100%; }
+body { overflow: auto; }
+.offline-wave { max-width: 860px; min-height: 100%; margin: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.offline-header, .offline-now, .offline-progress, .offline-playlist { display: flex; align-items: center; gap: 8px; }
+.offline-header { flex-wrap: wrap; justify-content: space-between; }
+.offline-header h1 { font-size: 24px; margin: 0; }
+.offline-wave [role=status]:empty { display: none; }
+.offline-wave input { font-size: 16px; }
+.offline-wave .library { flex: 1 0 auto; min-height: auto; }
+.offline-wave .search-box, .offline-wave .tabs { display: flex; }
+.offline-wave .tabs { overflow-x: auto; }
+.offline-wave .track-actions { display: flex; }
+.offline-wave .track-actions button { min-width: 30px; min-height: 44px; }
+.offline-wave .track-index { display: none; }
+.offline-header button, .offline-now button, .offline-playlist button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 9px; }
+.offline-player { position: sticky; bottom: 0; padding: 9px; z-index: 4; background: #101521; border: 1px solid #303a50; border-radius: 12px; }
+.offline-now img { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
+.offline-now div { flex: 1; min-width: 0; }
+.offline-now strong, .offline-now small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.offline-progress input { flex: 1; min-width: 0; }
+.offline-progress span { font-variant-numeric: tabular-nums; }
+.offline-player ol { max-height: 24vh; overflow-y: auto; }
+.offline-player li button { text-align: left; min-height: 34px; }
+.offline-playlist input { flex: 1; min-width: 0; }

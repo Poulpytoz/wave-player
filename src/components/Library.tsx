@@ -1,0 +1,415 @@
+import { ArrowRightToLine, FolderTree, Heart, ListMusic, Search, Sparkles } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../types/music';
+import { formatTime } from '../lib/format';
+import { withAuthUrl } from '../lib/api';
+
+export type LibraryView = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favorites' | 'smart' | 'most-played';
+type SortKey = 'library' | 'title' | 'artist' | 'album' | 'recent' | 'duration' | 'plays';
+
+type OpenCollection = {
+  id: string;
+  name: string;
+  description?: string;
+  trackIds: string[];
+  albumIds?: string[];
+};
+
+interface Props {
+  tracks: Track[];
+  artists: Artist[];
+  albums: Album[];
+  playlists: Playlist[];
+  smartPlaylists: SmartPlaylist[];
+  favorites: string[];
+  listeningStats: Record<string, ListeningTrackStats>;
+  active: LibraryView;
+  query: string;
+  currentTrackId: string | null;
+  onQuery: (value: string) => void;
+  onActive: (value: LibraryView) => void;
+  onPlay: (track: Track, queue: string[]) => void;
+  onFavorite: (track: Track, favorite: boolean) => void;
+  onPlayNext: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
+  coverSource?: (url: string) => string;
+  views?: readonly LibraryView[];
+  preservePlaylistOrder?: boolean;
+}
+
+const webViews = ['tracks', 'favorites', 'most-played', 'artists', 'albums', 'playlists', 'smart'] as const;
+
+const SORT_LABELS: Record<SortKey, string> = {
+  library: 'Bibliotheque',
+  title: 'Titre',
+  artist: 'Artiste',
+  album: 'Album',
+  recent: 'Ajout récent',
+  duration: 'Duree',
+  plays: 'Ecoutes'
+};
+
+function sortTracks(tracks: Track[], sortKey: SortKey, listeningStats: Record<string, ListeningTrackStats>) {
+  const sorted = [...tracks];
+  switch (sortKey) {
+    case 'title':
+      return sorted.sort((a, b) => a.title.localeCompare(b.title) || a.artist.localeCompare(b.artist));
+    case 'artist':
+      return sorted.sort((a, b) => a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album) || a.title.localeCompare(b.title));
+    case 'album':
+      return sorted.sort((a, b) =>
+        a.album.localeCompare(b.album) ||
+        ((a.discNo ?? 0) - (b.discNo ?? 0)) ||
+        ((a.trackNo ?? 0) - (b.trackNo ?? 0)) ||
+        a.title.localeCompare(b.title)
+      );
+    case 'recent':
+      return sorted.sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime());
+    case 'duration':
+      return sorted.sort((a, b) => b.duration - a.duration || a.title.localeCompare(b.title));
+    case 'plays':
+      return sorted.sort((a, b) => (listeningStats[b.id]?.playCount ?? 0) - (listeningStats[a.id]?.playCount ?? 0) || a.title.localeCompare(b.title));
+    case 'library':
+    default:
+      return sorted;
+  }
+}
+
+export const Library = memo(function Library({
+  tracks,
+  artists,
+  albums,
+  playlists,
+  smartPlaylists,
+  favorites,
+  listeningStats,
+  active,
+  query,
+  currentTrackId,
+  onQuery,
+  onActive,
+  onPlay,
+  onFavorite,
+  onPlayNext,
+  onAddToQueue,
+  coverSource = withAuthUrl,
+  views = webViews,
+  preservePlaylistOrder = false
+}: Props) {
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
+  const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
+  const albumsById = useMemo(() => new Map(albums.map((album) => [album.id, album])), [albums]);
+  const [openCollection, setOpenCollection] = useState<OpenCollection | null>(null);
+  const [folderFilter, setFolderFilter] = useState('all');
+  const [genreFilter, setGenreFilter] = useState('all');
+  const [sortKey, setSortKey] = useState<SortKey>('recent');
+  const activeGenreFilter = active === 'tracks' ? 'all' : genreFilter;
+  const trackListRef = useRef<HTMLDivElement | null>(null);
+
+  const folderOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    tracks.forEach((track) => {
+      map.set(track.libraryFolderId, track.libraryFolderName);
+    });
+    return [...map.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tracks]);
+
+  const genreOptions = useMemo(() => {
+    const genres = new Set<string>();
+    tracks.forEach((track) => {
+      track.genre.forEach((item) => {
+        if (item.trim()) genres.add(item.trim());
+      });
+    });
+    return [...genres].sort((a, b) => a.localeCompare(b));
+  }, [tracks]);
+
+  const filteredTracks = useMemo(() => {
+    const lowered = query.trim().toLocaleLowerCase();
+    return tracks.filter((track) => {
+      if (folderFilter !== 'all' && track.libraryFolderId !== folderFilter) return false;
+      if (activeGenreFilter !== 'all' && !track.genre.includes(activeGenreFilter)) return false;
+      if (!lowered) return true;
+      return [track.title, track.artist, track.album, track.albumArtist, track.genre.join(' '), track.relPath]
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(lowered);
+    });
+  }, [activeGenreFilter, folderFilter, query, tracks]);
+
+  const sortedTracks = useMemo(
+    () => sortTracks(filteredTracks, sortKey, listeningStats),
+    [filteredTracks, listeningStats, sortKey]
+  );
+
+  const filteredTrackIds = useMemo(() => new Set(filteredTracks.map((track) => track.id)), [filteredTracks]);
+
+  const visibleArtists = useMemo(() => {
+    const counts = new Map<string, { trackCount: number; albumIds: Set<string> }>();
+    filteredTracks.forEach((track) => {
+      const current = counts.get(track.artist) ?? { trackCount: 0, albumIds: new Set<string>() };
+      current.trackCount += 1;
+      const albumId = albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id;
+      if (albumId) current.albumIds.add(albumId);
+      counts.set(track.artist, current);
+    });
+    return artists
+      .filter((artist) => counts.has(artist.name))
+      .map((artist) => ({
+        ...artist,
+        trackCount: counts.get(artist.name)?.trackCount ?? artist.trackCount,
+        albumCount: counts.get(artist.name)?.albumIds.size ?? artist.albumCount
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [albums, artists, filteredTracks]);
+
+  const visibleAlbums = useMemo(
+    () => albums.filter((album) => filteredTracks.some((track) => track.album === album.title && track.albumArtist === album.artist)),
+    [albums, filteredTracks]
+  );
+
+  const visibleTracks = useMemo(() => {
+    if (active === 'most-played') {
+      return sortTracks(filteredTracks.filter(track => (listeningStats[track.id]?.playCount ?? 0) > 0), 'plays', listeningStats);
+    }
+    if (openCollection) {
+      return sortTracks(
+        openCollection.trackIds.map((id) => tracksById.get(id)).filter((track): track is Track => Boolean(track)),
+        sortKey,
+        listeningStats
+      );
+    }
+    if (active === 'favorites') {
+      return sortedTracks.filter((track) => favoriteSet.has(track.id));
+    }
+    return sortedTracks;
+  }, [active, favoriteSet, filteredTracks, listeningStats, openCollection, sortKey, sortedTracks, tracksById]);
+
+  const collectionAlbums = useMemo(() => {
+    if (!openCollection?.albumIds?.length) return [];
+    return openCollection.albumIds.map((id) => albumsById.get(id)).filter((album): album is Album => Boolean(album));
+  }, [albumsById, openCollection]);
+
+  const playVisibleTrack = (track: Track) => {
+    onPlay(track, visibleTracks.map((item) => item.id));
+  };
+
+  const openPlaylist = (collection: OpenCollection) => {
+    if (preservePlaylistOrder && active === 'playlists') setSortKey('library');
+    setOpenCollection(collection);
+  };
+
+  const openArtist = (artist: Artist) => {
+    const artistTracks = sortedTracks.filter((track) => track.artist === artist.name || track.albumArtist === artist.name);
+    const albumIds = [...new Set(
+      artistTracks
+        .map((track) => albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id)
+        .filter((id): id is string => Boolean(id))
+    )];
+    openPlaylist({
+      id: artist.id,
+      name: artist.name,
+      description: `${artistTracks.length} titres • ${albumIds.length} albums`,
+      trackIds: artistTracks.map((track) => track.id),
+      albumIds
+    });
+  };
+
+  const openAlbum = (album: Album) => {
+    const albumTracks = sortedTracks.filter((track) => track.album === album.title && track.albumArtist === album.artist);
+    openPlaylist({
+      id: album.id,
+      name: album.title,
+      description: `${album.artist} • ${albumTracks.length} titres`,
+      trackIds: albumTracks.map((track) => track.id)
+    });
+  };
+
+  useEffect(() => {
+    setOpenCollection(null);
+  }, [active]);
+
+  useEffect(() => {
+    setOpenCollection(null);
+  }, [folderFilter, genreFilter, query]);
+
+  useEffect(() => {
+    trackListRef.current?.scrollTo({ top: 0 });
+  }, [active, openCollection, folderFilter, genreFilter, query, sortKey]);
+
+  return (
+    <section className="library">
+      <div className="search-box">
+        <Search size={18} />
+        <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Rechercher titre, artiste, album..." />
+      </div>
+
+      <div className="tabs" role="tablist">
+        {views.map((tab) => (
+          <button key={tab} className={active === tab ? 'selected' : ''} onClick={() => onActive(tab)}>
+            {tab === 'tracks' ? 'Titres' : tab === 'most-played' ? 'Les plus écoutés' : tab === 'artists' ? 'Artistes' : tab === 'albums' ? 'Albums' : tab === 'playlists' ? 'Playlists' : tab === 'smart' ? 'Mix' : 'Favoris'}
+          </button>
+        ))}
+      </div>
+
+      <div className={active === 'tracks' ? 'library-filters titles-filters' : 'library-filters'}>
+        <label>
+          <span>Dossier</span>
+          <select value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
+            <option value="all">Tous</option>
+            {folderOptions.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+          </select>
+        </label>
+        {active !== 'tracks' && (
+          <label>
+            <span>Genre</span>
+            <select value={genreFilter} onChange={(event) => setGenreFilter(event.target.value)}>
+              <option value="all">Tous</option>
+              {genreOptions.map((genre) => <option key={genre} value={genre}>{genre}</option>)}
+            </select>
+          </label>
+        )}
+        <label>
+          <span>Tri</span>
+          <select value={active === 'most-played' ? 'plays' : sortKey} disabled={active === 'most-played'} onChange={(event) => setSortKey(event.target.value as SortKey)}>
+            {Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+
+      {openCollection && (
+        <div className="section-heading">
+          <div>
+            <strong>{openCollection.name}</strong>
+            <span>{openCollection.description ?? `${visibleTracks.length} titres`}</span>
+          </div>
+          <button onClick={() => setOpenCollection(null)}>Retour</button>
+        </div>
+      )}
+
+      {collectionAlbums.length > 0 && (
+        <div className="collection-subgrid">
+          {collectionAlbums.map((album) => (
+            <button key={album.id} className="mini-collection-card" onClick={() => openAlbum(album)}>
+              <strong>{album.title}</strong>
+              <span>{album.trackCount} titres</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {active === 'most-played' && !visibleTracks.length && <p className="up-next-empty">Aucune écoute enregistrée pour cette sélection. Le classement apparaîtra après vos premières écoutes.</p>}
+      {(active === 'tracks' || active === 'favorites' || active === 'most-played' || openCollection) && (
+        <div ref={trackListRef} className={visibleTracks.length > 80 ? 'track-list scrollable' : 'track-list'}>
+          {visibleTracks.map((track, index) => (
+            <article
+              className={track.id === currentTrackId ? 'track-row current' : 'track-row'}
+              key={track.id}
+            >
+              <button className="row-main" onClick={() => playVisibleTrack(track)}>
+                <span className="track-index">{String(index + 1).padStart(2, '0')}</span>
+                <span className="thumb">
+                  {track.coverUrl ? <img src={coverSource(track.coverUrl)} alt="" loading="lazy" decoding="async" /> : <ListMusic size={18} />}
+                </span>
+                <span className="track-copy">
+                  <strong>{track.title}</strong>
+                  <small>{track.artist} • {track.album} • {track.libraryFolderName}</small>
+                  {active === 'most-played' && <small className="listening-count">{listeningStats[track.id]?.playCount ?? 0} écoute{(listeningStats[track.id]?.playCount ?? 0) > 1 ? 's' : ''}</small>}
+                </span>
+              </button>
+              <span className="duration">{formatTime(track.duration)}</span>
+              <div className="track-actions">
+                <button className="queue-action" onClick={() => onPlayNext(track)} aria-label="Lire ensuite" title="Lire ensuite">
+                  <ArrowRightToLine size={16} />
+                </button>
+                <button className="queue-action" onClick={() => onAddToQueue(track)} aria-label="Ajouter a la suite" title="Ajouter a la suite">
+                  <ListMusic size={16} />
+                </button>
+                <button className={favoriteSet.has(track.id) ? 'heart active' : 'heart'} onClick={() => onFavorite(track, !favoriteSet.has(track.id))} aria-label="Favori">
+                  <Heart size={18} fill={favoriteSet.has(track.id) ? 'currentColor' : 'none'} />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {active === 'artists' && (
+        <div className="grid-list">
+          {visibleArtists.map((artist) => (
+            <button key={artist.id} className="playlist-card collection-card" onClick={() => openArtist(artist)}>
+              <strong>{artist.name}</strong>
+              <span>{artist.albumCount} albums • {artist.trackCount} titres</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {active === 'albums' && (
+        <div className="grid-list">
+          {visibleAlbums.map((album) => (
+            <button key={album.id} className="playlist-card collection-card" onClick={() => openAlbum(album)}>
+              <strong>{album.title}</strong>
+              <span>{album.artist} • {album.trackCount} titres</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {active === 'playlists' && (
+        <div className="grid-list">
+          {playlists.map((playlist) => (
+            <button className="playlist-card" key={playlist.id} onClick={() => openPlaylist({ id: playlist.id, name: playlist.name, trackIds: playlist.trackIds.filter((id) => filteredTrackIds.has(id)) })}>
+              <strong>{playlist.name}</strong>
+              <span>{playlist.trackIds.filter((id) => filteredTrackIds.has(id)).length} titres</span>
+            </button>
+          ))}
+          {!playlists.length && <article><strong>Aucune playlist</strong>{views === webViews && <span>Cree-les via l'API ou dans une prochaine iteration UI.</span>}</article>}
+        </div>
+      )}
+
+      {active === 'smart' && (
+        <div className="grid-list smart-grid">
+          {smartPlaylists.map((playlist) => {
+            const filteredIds = playlist.trackIds.filter((id) => filteredTrackIds.has(id));
+            return (
+              <button
+                className="playlist-card"
+                key={playlist.id}
+                onClick={() => openPlaylist({
+                  id: playlist.id,
+                  name: playlist.name,
+                  description: playlist.description,
+                  trackIds: filteredIds
+                })}
+              >
+                <Sparkles size={20} />
+                <strong>{playlist.name}</strong>
+                <span>{playlist.description}</span>
+                <em>{filteredIds.length} titres</em>
+              </button>
+            );
+          })}
+          <article>
+            <strong>Statistiques</strong>
+            <span>{Object.keys(listeningStats).length} titres deja suivis.</span>
+          </article>
+        </div>
+      )}
+
+      {active !== 'playlists' && active !== 'smart' && !visibleTracks.length && !(active === 'artists' && visibleArtists.length) && !(active === 'albums' && visibleAlbums.length) && (
+        <div className="empty-state">
+          <FolderTree size={18} />
+          <span>Aucun resultat avec ces filtres.</span>
+        </div>
+      )}
+
+      {active === 'favorites' && !visibleTracks.length && (
+        <div className="empty-state">
+          <Heart size={18} />
+          <span>Aucun favori pour l'instant.</span>
+        </div>
+      )}
+    </section>
+  );
+});
