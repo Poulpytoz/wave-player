@@ -34,6 +34,17 @@ struct LocalIndex: Codable {
     var queue: [String] = []
     var index = 0
     var position = 0.0
+    var repeatMode: String?
+    var shuffle: Bool?
+    var listening: [String: LocalListeningStats]?
+    var searchHistory: [String]?
+}
+
+struct LocalListeningStats: Codable {
+    let trackId: String
+    var playCount: Int
+    var lastPlayedAt: String
+    var totalSeconds: Double
 }
 
 struct LocalLibrary {
@@ -84,7 +95,83 @@ struct LocalLibrary {
         }
     }
 
-    func copyTrack(_ source: URL) throws -> LocalTrack {
+    func importDocuments(_ urls: [URL]) -> (tracks: [LocalTrack], failures: [String]) {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        var tracks: [LocalTrack] = []
+        var failures: [String] = []
+        for source in urls {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            do {
+                let values = try source.resourceValues(forKeys: keys)
+                guard values.isSymbolicLink != true else { throw ImportError.unsupported }
+                if values.isDirectory == true {
+                    let name = source.lastPathComponent
+                    let startCount = tracks.count + failures.count
+                    let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
+                        options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
+                        failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
+                        return true
+                    }
+                    guard let enumerator else { throw CocoaError(.fileReadNoPermission) }
+                    for case let file as URL in enumerator {
+                        do {
+                            let attributes = try file.resourceValues(forKeys: keys)
+                            if attributes.isSymbolicLink == true { enumerator.skipDescendants(); continue }
+                            guard attributes.isRegularFile == true,
+                                  Self.formats.contains(file.pathExtension.lowercased()) else { continue }
+                            let relative = file.pathComponents.dropFirst(source.pathComponents.count)
+                            let path = ([name] + Array(relative)).joined(separator: "/")
+                            tracks.append(try copyTrack(file, relativePath: path, folderName: name))
+                        } catch {
+                            failures.append(file.lastPathComponent + " (" + error.localizedDescription + ")")
+                        }
+                    }
+                    if tracks.count + failures.count == startCount {
+                        failures.append(name + " (aucun fichier audio compatible)")
+                    }
+                } else {
+                    tracks.append(try copyTrack(source))
+                }
+            } catch {
+                failures.append(source.lastPathComponent + " (" + error.localizedDescription + ")")
+            }
+        }
+        return (tracks, failures)
+    }
+
+    func waveform(for track: LocalTrack, isCancelled: () -> Bool) throws -> [Float] {
+        let cache = audioURL(track).deletingLastPathComponent().appendingPathComponent("waveform-v1.json")
+        if let data = try? Data(contentsOf: cache), let peaks = try? JSONDecoder().decode([Float].self, from: data),
+           peaks.count == 256 { return peaks }
+        let file = try AVAudioFile(forReading: audioURL(track), commonFormat: .pcmFormatFloat32, interleaved: false)
+        let length = file.length
+        guard length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16384) else {
+            throw ImportError.unsupported
+        }
+        var peaks = [Float](repeating: 0, count: 256)
+        var offset: AVAudioFramePosition = 0
+        while offset < length {
+            if isCancelled() { throw CancellationError() }
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(min(length - offset, 16384)))
+            guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { break }
+            for frame in 0..<Int(buffer.frameLength) {
+                let bin = min(255, Int(Double(offset + Int64(frame)) * 256 / Double(length)))
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    let sample = abs(samples[channel][frame])
+                    if sample.isFinite { peaks[bin] = max(peaks[bin], sample) }
+                }
+            }
+            offset += Int64(buffer.frameLength)
+        }
+        guard offset > 0 else { throw ImportError.unsupported }
+        if let maxPeak = peaks.max(), maxPeak > 0 { peaks = peaks.map { $0 / maxPeak } }
+        if let data = try? JSONEncoder().encode(peaks) { try? data.write(to: cache, options: .atomic) }
+        return peaks
+    }
+
+    private func copyTrack(_ source: URL, relativePath: String? = nil, folderName: String? = nil) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
         let id = UUID().uuidString
@@ -140,9 +227,9 @@ struct LocalLibrary {
             return LocalTrack(id: id, title: tag(.commonIdentifierTitle) ?? source.deletingPathExtension().lastPathComponent,
                 artist: artist, album: tag(.commonIdentifierAlbumName) ?? "Album inconnu", albumArtist: albumArtist,
                 genre: (tag(.id3MetadataContentType, in: allMetadata) ?? tag(.commonIdentifierType)).map { [$0] } ?? [],
-                duration: player.duration, relPath: source.lastPathComponent, filename: filename,
+                duration: player.duration, relPath: relativePath ?? source.lastPathComponent, filename: filename,
                 size: size, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
-                libraryFolderId: "imports", libraryFolderName: "Imports")
+                libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports")
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

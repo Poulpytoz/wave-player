@@ -11,9 +11,15 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var timer: Timer?
     private var lastSave = Date()
     private var artwork: MPMediaItemArtwork?
+    private var countedCurrentPlay = false
+    private var listenedSeconds = 0.0
+    private var previousTick = Date()
     var changed: (() -> Void)?
     var progress: ((Double) -> Void)?
     var playing: Bool { audio?.isPlaying == true }
+    var canAdvance: Bool {
+        state.queue.indices.contains(state.index + 1) || (state.repeatMode == "all" && !state.queue.isEmpty)
+    }
     var position: Double { audio?.currentTime ?? state.position }
     private var current: LocalTrack? {
         guard state.queue.indices.contains(state.index) else { return nil }
@@ -68,6 +74,25 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         changed?()
     }
 
+    func updateSearchHistory(_ value: String, action: String) {
+        let query = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+        var history = state.searchHistory ?? []
+        switch action {
+        case "saveSearch":
+            guard !query.isEmpty else { return }
+            history.removeAll { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+            history.insert(query, at: 0)
+            history = Array(history.prefix(30))
+        case "removeSearch": history.removeAll { $0 == query }
+        case "clearSearch": history.removeAll()
+        default: return
+        }
+        guard history != (state.searchHistory ?? []) else { return }
+        state.searchHistory = history
+        persist()
+        changed?()
+    }
+
     func savePlaylist(_ name: String) {
         guard !name.isEmpty, !state.queue.isEmpty else { return }
         let date = ISO8601DateFormatter().string(from: Date())
@@ -90,7 +115,52 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard known.contains(id) else { return }
         state.queue = queue.filter { known.contains($0) }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
+        if state.shuffle == true {
+            if let first = state.queue.firstIndex(of: id) { state.queue.remove(at: first) }
+            state.queue = [id] + state.queue.shuffled()
+        }
         jump(to: state.queue.firstIndex(of: id) ?? 0)
+    }
+
+    func setRepeat(_ mode: String) {
+        guard ["off", "all", "one", "stop"].contains(mode) else { return }
+        state.repeatMode = mode
+        persist()
+        publish()
+    }
+
+    func addToPlaylist(_ id: String, playlistId: String, name: String) {
+        guard state.tracks.contains(where: { $0.id == id }) else { return }
+        let date = ISO8601DateFormatter().string(from: Date())
+        if let index = state.playlists.firstIndex(where: { $0.id == playlistId }) {
+            let playlist = state.playlists[index]
+            guard !playlist.trackIds.contains(id) else { return }
+            state.playlists[index] = LocalPlaylist(id: playlist.id, name: playlist.name,
+                trackIds: playlist.trackIds + [id], createdAt: playlist.createdAt, updatedAt: date)
+        } else {
+            let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return }
+            state.playlists.append(LocalPlaylist(id: UUID().uuidString, name: String(title.prefix(100)),
+                trackIds: [id], createdAt: date, updatedAt: date))
+        }
+        persist()
+        changed?()
+    }
+
+    func setShuffle(_ enabled: Bool) {
+        state.shuffle = enabled
+        if enabled, state.queue.indices.contains(state.index) {
+            let played = state.queue.prefix(state.index + 1)
+            state.queue = Array(played) + state.queue.dropFirst(state.index + 1).shuffled()
+        }
+        persist()
+        publish()
+    }
+
+    @discardableResult
+    func next() -> Bool {
+        if state.queue.indices.contains(state.index + 1) { return jump(to: state.index + 1) }
+        return state.repeatMode == "all" && jump(to: 0)
     }
 
     @discardableResult
@@ -101,6 +171,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         artwork = nil
         state.index = index
         state.position = 0
+        countedCurrentPlay = false
+        listenedSeconds = 0
         return resume()
     }
 
@@ -164,9 +236,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         guard player === audio else { return }
-        if flag, state.queue.indices.contains(state.index + 1) {
-            jump(to: state.index + 1)
-            return
+        if flag {
+            if state.repeatMode == "one" { jump(to: state.index); return }
+            if state.repeatMode != "stop", canAdvance { next(); return }
         }
         audio = nil
         state.position = 0
@@ -182,13 +254,38 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func startTimer() {
         stopTimer()
+        previousTick = Date()
         let next = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, self.playing else { return }
+            self.recordListening()
             if Date().timeIntervalSince(self.lastSave) >= 5 { self.persist() }
             self.progress?(self.position)
         }
         timer = next
         RunLoop.main.add(next, forMode: .common)
+    }
+
+    private func recordListening() {
+        guard let track = current else { return }
+        let now = Date()
+        let elapsed = min(1, max(0, now.timeIntervalSince(previousTick)))
+        previousTick = now
+        listenedSeconds += elapsed
+        var stats = state.listening?[track.id] ?? LocalListeningStats(trackId: track.id,
+            playCount: 0, lastPlayedAt: "", totalSeconds: 0)
+        stats.totalSeconds += elapsed
+        let reachedThreshold = !countedCurrentPlay && listenedSeconds >= max(0.5, track.duration / 2)
+        if reachedThreshold {
+            countedCurrentPlay = true
+            stats.playCount += 1
+            stats.lastPlayedAt = ISO8601DateFormatter().string(from: now)
+        }
+        if state.listening == nil { state.listening = [:] }
+        state.listening?[track.id] = stats
+        if reachedThreshold {
+            persist()
+            changed?()
+        }
     }
 
     private func stopTimer() {
@@ -199,7 +296,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private func publish() {
         let commands = MPRemoteCommandCenter.shared()
         commands.previousTrackCommand.isEnabled = current != nil
-        commands.nextTrackCommand.isEnabled = state.queue.indices.contains(state.index + 1)
+        commands.nextTrackCommand.isEnabled = canAdvance
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             changed?()
@@ -231,7 +328,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if player.playing { player.pause(); return true }
             return player.resume()
         }
-        bind(commands.nextTrackCommand) { $0.jump(to: $0.state.index + 1) }
+        bind(commands.nextTrackCommand) { $0.next() }
         bind(commands.previousTrackCommand) { $0.previous() }
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let self, let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }

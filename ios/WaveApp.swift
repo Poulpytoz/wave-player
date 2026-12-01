@@ -38,10 +38,14 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var web: WKWebView!
     private var ready = false
     private var importing = false
+    private let waveformQueue = OperationQueue()
+    private var waveformRequest: (id: String, token: UUID)?
 
     init(player: LocalPlayer) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
+        waveformQueue.maxConcurrentOperationCount = 1
+        waveformQueue.qualityOfService = .utility
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -74,6 +78,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
+        waveformRequest = nil
+        waveformQueue.cancelAllOperations()
         webView.reload()
     }
 
@@ -90,25 +96,56 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let id = data["id"] as? String ?? ""
         switch action {
         case "ready": ready = true; sendState()
-        case "import": showPicker()
+        case "import": showPicker(folders: false)
+        case "importFolder": showPicker(folders: true)
+        case "waveform": loadWaveform(id)
+        case "saveSearch", "removeSearch", "clearSearch":
+            player.updateSearchHistory(data["query"] as? String ?? "", action: action)
         case "play": player.play(id, in: data["queue"] as? [String] ?? [])
         case "pause": player.pause()
         case "resume": player.resume()
         case "previous": player.previous()
-        case "next": player.jump(to: player.state.index + 1)
+        case "next": player.next()
+        case "repeat": player.setRepeat(data["mode"] as? String ?? "")
+        case "shuffle": player.setShuffle(data["enabled"] as? Bool == true)
         case "jump": if let index = data["index"] as? Int { player.jump(to: index) }
         case "seek": if let position = data["position"] as? Double { player.seek(position) }
         case "favorite": player.favorite(id, on: data["favorite"] as? Bool == true)
         case "enqueue": player.enqueue(id, next: data["next"] as? Bool == true)
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
+        case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
+            name: data["name"] as? String ?? "")
         default: break
         }
     }
 
-    private func showPicker() {
+    private func loadWaveform(_ id: String) {
+        guard waveformRequest?.id != id, let track = player.state.tracks.first(where: { $0.id == id }) else { return }
+        waveformQueue.cancelAllOperations()
+        let token = UUID()
+        waveformRequest = (id, token)
+        let library = player.library
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak self, weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            let peaks = try? library.waveform(for: track, isCancelled: { operation.isCancelled })
+            guard !operation.isCancelled else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.ready, self.waveformRequest?.token == token else { return }
+                self.waveformRequest = nil
+                let result = WaveformResult(id: id, peaks: peaks)
+                guard let data = try? JSONEncoder().encode(result),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                self.web.evaluateJavaScript("window.wavePeaks(\(json))")
+            }
+        }
+        waveformQueue.addOperation(operation)
+    }
+
+    private func showPicker(folders: Bool) {
         guard !importing, presentedViewController == nil else { return }
         let types = Set(LocalLibrary.formats.compactMap { UTType(filenameExtension: $0, conformingTo: .audio) })
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Array(types.union([.audio])), asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : Array(types.union([.audio])), asCopy: false)
         picker.allowsMultipleSelection = true
         picker.delegate = self
         present(picker, animated: true)
@@ -120,17 +157,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         sendState()
         let library = player.library
         DispatchQueue.global(qos: .userInitiated).async {
-            var imported: [LocalTrack] = []
-            var failures: [String] = []
-            for url in urls {
-                do { imported.append(try library.copyTrack(url)) }
-                catch { failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")") }
-            }
-            let result = (imported, failures)
+            let result = library.importDocuments(urls)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.importing = false
-                self.player.addImports(result.0, failures: result.1)
+                self.player.addImports(result.tracks, failures: result.failures)
             }
         }
     }
@@ -140,6 +171,9 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let state = player.state
         let snapshot = Snapshot(tracks: state.tracks, favorites: state.favorites, playlists: state.playlists,
             queue: state.queue, index: state.index, position: player.position, playing: player.playing,
+            repeatMode: state.repeatMode ?? "off", shuffle: state.shuffle ?? false, canAdvance: player.canAdvance,
+            listening: state.listening ?? [:],
+            searchHistory: state.searchHistory ?? [],
             importing: importing, message: importing ? "Import en cours…" : player.message)
         guard let json = try? JSONEncoder().encode(snapshot),
               let string = String(data: json, encoding: .utf8) else { return }
@@ -155,8 +189,18 @@ private struct Snapshot: Encodable {
     let index: Int
     let position: Double
     let playing: Bool
+    let repeatMode: String
+    let shuffle: Bool
+    let canAdvance: Bool
+    let listening: [String: LocalListeningStats]
+    let searchHistory: [String]
     let importing: Bool
     let message: String
+}
+
+private struct WaveformResult: Encodable {
+    let id: String
+    let peaks: [Float]?
 }
 
 private final class WaveAssets: NSObject, WKURLSchemeHandler {

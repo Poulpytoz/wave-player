@@ -34,6 +34,7 @@ interface Props {
   onAddToQueue: (track: Track) => void;
   coverSource?: (url: string) => string;
   views?: readonly LibraryView[];
+  showSearch?: boolean;
   preservePlaylistOrder?: boolean;
 }
 
@@ -93,6 +94,7 @@ export const Library = memo(function Library({
   onPlayNext,
   onAddToQueue,
   coverSource = withAuthUrl,
+  showSearch = true,
   views = webViews,
   preservePlaylistOrder = false
 }: Props) {
@@ -239,10 +241,10 @@ export const Library = memo(function Library({
 
   return (
     <section className="library">
-      <div className="search-box">
+      {showSearch && <div className="search-box">
         <Search size={18} />
         <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Rechercher titre, artiste, album..." />
-      </div>
+      </div>}
 
       <div className="tabs" role="tablist">
         {views.map((tab) => (

@@ -22,3 +22,48 @@ body { overflow: auto; }
 .offline-player ol { max-height: 24vh; overflow-y: auto; }
 .offline-player li button { text-align: left; min-height: 34px; }
 .offline-playlist input { flex: 1; min-width: 0; }
+.offline-now .offline-current { flex: 1; min-width: 0; display: block; text-align: left; }
+.offline-player-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+}
+.offline-player-heading, .offline-player-options { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.offline-player-heading button, .offline-player-options button, .offline-player-options select { min-height: 44px; }
+.offline-player-options button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; }
+.offline-player-options button[aria-pressed=true] { color: #82adff; border-color: currentColor; }
+.offline-player-cover { display: block; width: min(100%, 360px); max-height: 48vh; object-fit: contain; margin: 14px auto; border-radius: 12px; }
+.offline-player-expanded details { margin-top: 12px; }
+.offline-track-info dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; }
+.offline-track-info dd { margin: 0; overflow-wrap: anywhere; }
+.offline-track-info .offline-playlist { flex-wrap: wrap; }
+.offline-search button, .offline-folder-nav button, .offline-folder-row,
+.offline-search-history button { min-height: 44px; padding: 6px 9px; }
+.offline-search input { min-width: 0; }
+.offline-history-heading, .offline-search-history li, .offline-folder-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.offline-search-history ul { list-style: none; margin: 0; padding: 0; }
+.offline-search-history li button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.offline-folder-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.offline-folder-nav button[aria-pressed=true], .offline-folder-nav button[aria-current] {
+  color: #82adff;
+  border-color: currentColor;
+}
+.offline-folder-row { width: 100%; margin-top: 6px; text-align: left; }
+.offline-folder-row span { flex: 1; overflow-wrap: anywhere; }
+.offline-seek { flex: 1; min-width: 0; display: grid; align-items: center; }
+.offline-seek input { width: 100%; margin: 0; min-height: 44px; }
+.offline-seek-wave { position: relative; }
+.offline-waveform { height: 64px; display: flex; align-items: center; gap: 1px; overflow: hidden; }
+.offline-waveform i { flex: 1; min-width: 0; background: #394964; border-radius: 2px; }
+.offline-waveform i.played { background: #82adff; }
+.offline-seek-wave input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.offline-seek-wave:focus-within { outline: 2px solid #82adff; outline-offset: 3px; }
