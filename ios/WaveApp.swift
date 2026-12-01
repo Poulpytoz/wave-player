@@ -38,8 +38,13 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var web: WKWebView!
     private var ready = false
     private var importing = false
+    private weak var preferencesPicker: UIDocumentPickerViewController?
+    private weak var coverPicker: UIDocumentPickerViewController?
+    private var coverTrackId: String?
     private let waveformQueue = OperationQueue()
     private var waveformRequest: (id: String, token: UUID)?
+    private var requestedWaveformId: String?
+    private var completedWaveform: WaveformResult?
 
     init(player: LocalPlayer) {
         self.player = player
@@ -79,6 +84,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
         waveformRequest = nil
+        requestedWaveformId = nil
         waveformQueue.cancelAllOperations()
         webView.reload()
     }
@@ -99,6 +105,12 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
         case "waveform": loadWaveform(id)
+        case "lyrics": loadLyrics(id)
+        case "exportPreferences": exportPreferences()
+        case "importPreferences": importPreferences()
+        case "exportLibrary": exportBackup(player.libraryBackup(), filename: "WavePlayer-Bibliotheque.json")
+        case "deleteTracks":
+            if let ids = data["ids"] as? [String] { confirmTrackDeletion(ids) }
         case "saveSearch", "removeSearch", "clearSearch":
             player.updateSearchHistory(data["query"] as? String ?? "", action: action)
         case "play": player.play(id, in: data["queue"] as? [String] ?? [])
@@ -110,16 +122,73 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "shuffle": player.setShuffle(data["enabled"] as? Bool == true)
         case "jump": if let index = data["index"] as? Int { player.jump(to: index) }
         case "seek": if let position = data["position"] as? Double { player.seek(position) }
+        case "bookmark":
+            if let seconds = data["seconds"] as? Double { player.addBookmark(at: seconds) }
+        case "removeBookmark": player.removeBookmark(id)
+        case "segmentLoop":
+            if let start = data["start"] as? Double, let end = data["end"] as? Double {
+                player.setSegmentLoop(start: start, end: end)
+            }
+        case "clearLoop": player.clearSegmentLoop()
         case "favorite": player.favorite(id, on: data["favorite"] as? Bool == true)
+        case "dislike": player.dislike(id, on: data["enabled"] as? Bool == true)
         case "enqueue": player.enqueue(id, next: data["next"] as? Bool == true)
+        case "enqueueSelection":
+            if let ids = data["ids"] as? [String] { player.enqueueSelection(ids) }
+        case "editQueue":
+            if let index = data["index"] as? Int {
+                player.editQueue(at: index, moveTo: data["destination"] as? Int, expectedId: id)
+            }
+        case "sleepTimer":
+            if let minutes = data["minutes"] as? Int { player.setSleepTimer(minutes: minutes) }
+        case "preference":
+            if let key = data["key"] as? String, let enabled = data["enabled"] as? Bool {
+                player.setPreference(key, enabled: enabled)
+            }
+        case "listeningThreshold":
+            if let percentage = data["percentage"] as? Int { player.setListeningThreshold(percentage) }
+        case "crossfade":
+            if let seconds = data["seconds"] as? Int { player.setCrossfadeDuration(seconds) }
+        case "replayGain":
+            if let mode = data["mode"] as? String { player.setReplayGainMode(mode) }
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")
+        case "editPlaylist":
+            player.editPlaylist(id, action: data["operation"] as? String ?? "", name: data["name"] as? String ?? "",
+                entry: data["entry"] as? Int, destination: data["destination"] as? Int, expectedId: data["trackId"] as? String ?? "")
+        case "editTrack":
+            player.editTrack(id, title: data["title"] as? String ?? "", artist: data["artist"] as? String ?? "",
+                album: data["album"] as? String ?? "", albumArtist: data["albumArtist"] as? String ?? "", genre: data["genre"] as? String ?? "")
+        case "changeCover": showCoverPicker(id)
+        case "rate":
+            if let rate = data["rate"] as? Double { player.setPlaybackRate(Float(rate)) }
+        case "equalizer":
+            if let enabled = data["enabled"] as? Bool, let preamp = data["preamp"] as? Double,
+               let gains = data["gains"] as? [Double] {
+                player.setEqualizer(enabled: enabled, preamp: Float(preamp), gains: gains.map { Float($0) })
+            }
         default: break
         }
     }
 
     private func loadWaveform(_ id: String) {
+        requestedWaveformId = id
+        if let result = completedWaveform, result.id == id {
+            deliverWaveform(result)
+            prepareUpcomingWaveform()
+        } else {
+            scheduleWaveform(id)
+        }
+    }
+
+    private func prepareUpcomingWaveform() {
+        guard UIApplication.shared.applicationState == .active,
+              let id = player.upcomingTrackId, id != requestedWaveformId, id != completedWaveform?.id else { return }
+        scheduleWaveform(id)
+    }
+
+    private func scheduleWaveform(_ id: String) {
         guard waveformRequest?.id != id, let track = player.state.tracks.first(where: { $0.id == id }) else { return }
         waveformQueue.cancelAllOperations()
         let token = UUID()
@@ -134,12 +203,20 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 guard let self, self.ready, self.waveformRequest?.token == token else { return }
                 self.waveformRequest = nil
                 let result = WaveformResult(id: id, peaks: peaks)
-                guard let data = try? JSONEncoder().encode(result),
-                      let json = String(data: data, encoding: .utf8) else { return }
-                self.web.evaluateJavaScript("window.wavePeaks(\(json))")
+                self.completedWaveform = result
+                if self.requestedWaveformId == id {
+                    self.deliverWaveform(result)
+                }
+                self.prepareUpcomingWaveform()
             }
         }
         waveformQueue.addOperation(operation)
+    }
+
+    private func deliverWaveform(_ result: WaveformResult) {
+        guard ready, let data = try? JSONEncoder().encode(result),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.wavePeaks(\(json))")
     }
 
     private func showPicker(folders: Bool) {
@@ -151,7 +228,141 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         present(picker, animated: true)
     }
 
+    private func exportPreferences() {
+        exportBackup(PreferencesBackup(version: 1, settings: player.preferences, equalizer: player.equalizer),
+            filename: "WavePlayer-Reglages.json")
+    }
+
+    private func exportBackup<T: Encodable>(_ backup: T, filename: String) {
+        guard presentedViewController == nil else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(filename)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try JSONEncoder().encode(backup).write(to: url, options: .atomic)
+            let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            share.popoverPresentationController?.sourceView = view
+            share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
+            present(share, animated: true)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            showPreferencesNotice("Impossible d’exporter la sauvegarde.")
+        }
+    }
+
+    private func confirmTrackDeletion(_ ids: [String]) {
+        let requested = Set(ids)
+        let matches = player.state.tracks.filter { requested.contains($0.id) }.map(\.id)
+        guard !matches.isEmpty, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "Supprimer \(matches.count) morceau(x) ?",
+            message: "Les copies locales et leurs signets seront supprimés de Wave Player. Les fichiers sources restent dans Fichiers.",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Supprimer", style: .destructive) { [weak self] _ in
+            self?.player.deleteTracks(matches)
+        })
+        present(alert, animated: true)
+    }
+
+    private func importPreferences() {
+        guard !importing, presentedViewController == nil else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: false)
+        preferencesPicker = picker
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func showCoverPicker(_ id: String) {
+        guard !importing, presentedViewController == nil, player.state.tracks.contains(where: { $0.id == id }) else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: false)
+        coverPicker = picker
+        coverTrackId = id
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func readCover(_ url: URL, trackId: String) {
+        let library = player.library
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let jpeg = try? library.importCover(url)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                do {
+                    guard let jpeg else { throw CocoaError(.fileReadCorruptFile) }
+                    try self.player.changeCover(trackId, jpeg: jpeg)
+                } catch {
+                    self.showPreferencesNotice("Impossible d’importer cette pochette.")
+                }
+            }
+        }
+    }
+
+    private func loadLyrics(_ id: String) {
+        guard let track = player.state.tracks.first(where: { $0.id == id }) else { return }
+        let library = player.library
+        Task { [weak self] in
+            let result = LyricsResult(id: id, text: await library.lyrics(for: track))
+            guard let data = try? JSONEncoder().encode(result), let json = String(data: data, encoding: .utf8) else { return }
+            guard let self, self.ready else { return }
+            self.web.evaluateJavaScript("window.waveLyrics(\(json))")
+        }
+    }
+
+    private func readPreferences(_ url: URL) {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var backup: PreferencesBackup?
+            var libraryBackup: LibraryBackup?
+            var error: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
+                guard let values = try? file.resourceValues(forKeys: [.fileSizeKey]),
+                      let size = values.fileSize, size <= 20_000_000,
+                      let data = try? Data(contentsOf: file) else { return }
+                backup = try? JSONDecoder().decode(PreferencesBackup.self, from: data)
+                if backup == nil { libraryBackup = try? JSONDecoder().decode(LibraryBackup.self, from: data) }
+            }
+            let settings = error == nil && backup?.version == 1 ? backup?.settings : nil
+            let equalizer = backup?.equalizer
+            let library = error == nil && libraryBackup?.version == 1 ? libraryBackup : nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if let library {
+                    self.player.restoreLibraryBackup(library)
+                    return
+                }
+                if let settings {
+                    self.player.applyPreferences(settings)
+                    if let equalizer {
+                        self.player.setEqualizer(enabled: equalizer.enabled, preamp: equalizer.preamp, gains: equalizer.gains)
+                    }
+                }
+                self.showPreferencesNotice(settings != nil ? "Réglages importés." : "Fichier de sauvegarde Wave Player invalide.")
+            }
+        }
+    }
+
+    private func showPreferencesNotice(_ message: String) {
+        let alert = UIAlertController(title: "Wave Player", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        if let presented = presentedViewController as? UIDocumentPickerViewController {
+            presented.dismiss(animated: true) { [weak self] in self?.present(alert, animated: true) }
+        } else if presentedViewController == nil {
+            present(alert, animated: true)
+        }
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if controller === preferencesPicker {
+            if let url = urls.first { readPreferences(url) }
+            return
+        }
+        if controller === coverPicker {
+            if let url = urls.first, let id = coverTrackId { readCover(url, trackId: id) }
+            coverTrackId = nil
+            return
+        }
         guard !importing, !urls.isEmpty else { return }
         importing = true
         sendState()
@@ -170,14 +381,26 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         guard ready else { return }
         let state = player.state
         let snapshot = Snapshot(tracks: state.tracks, favorites: state.favorites, playlists: state.playlists,
+            favoriteDates: state.favoriteDates ?? [:],
+            bookmarks: state.queue.indices.contains(state.index) ? state.bookmarks?[state.queue[state.index]] ?? [] : [],
+            segmentLoop: player.segmentLoop,
             queue: state.queue, index: state.index, position: player.position, playing: player.playing,
             repeatMode: state.repeatMode ?? "off", shuffle: state.shuffle ?? false, canAdvance: player.canAdvance,
             listening: state.listening ?? [:],
             searchHistory: state.searchHistory ?? [],
+            disliked: state.disliked ?? [],
+            sleepDeadline: player.sleepDeadline?.timeIntervalSince1970,
+            preferences: player.preferences,
+            playbackRate: player.playbackRate,
+            equalizer: player.equalizer,
             importing: importing, message: importing ? "Import en cours…" : player.message)
         guard let json = try? JSONEncoder().encode(snapshot),
               let string = String(data: json, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.waveState(\(string))")
+        if waveformRequest == nil, state.queue.indices.contains(state.index),
+           state.queue[state.index] == requestedWaveformId {
+            prepareUpcomingWaveform()
+        }
     }
 }
 
@@ -185,6 +408,9 @@ private struct Snapshot: Encodable {
     let tracks: [LocalTrack]
     let favorites: Set<String>
     let playlists: [LocalPlaylist]
+    let favoriteDates: [String: String]
+    let bookmarks: [LocalBookmark]
+    let segmentLoop: LocalLoop?
     let queue: [String]
     let index: Int
     let position: Double
@@ -194,6 +420,11 @@ private struct Snapshot: Encodable {
     let canAdvance: Bool
     let listening: [String: LocalListeningStats]
     let searchHistory: [String]
+    let disliked: Set<String>
+    let sleepDeadline: Double?
+    let preferences: LocalPreferences
+    let playbackRate: Float
+    let equalizer: LocalEqualizer
     let importing: Bool
     let message: String
 }
@@ -201,6 +432,11 @@ private struct Snapshot: Encodable {
 private struct WaveformResult: Encodable {
     let id: String
     let peaks: [Float]?
+}
+
+private struct LyricsResult: Encodable {
+    let id: String
+    let text: String?
 }
 
 private final class WaveAssets: NSObject, WKURLSchemeHandler {

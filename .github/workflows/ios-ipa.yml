@@ -1,10 +1,27 @@
 name: Wave Player iOS IPA
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-ipa.yml'
+      - 'ios/**'
+      - 'src/**'
+      - 'public/icons/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite*.ts'
+      - 'tsconfig*.json'
+      - 'postcss.config.*'
+      - 'tailwind.config.*'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: wave-ios-ipa-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,3 +46,40 @@ jobs:
           path: dist/ipa/WavePlayer.ipa
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified IPA
+        uses: actions/download-artifact@v5
+        with:
+          name: WavePlayer-iOS
+          path: release
+
+      - name: Publish direct IPA download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s release/WavePlayer.ipa
+
+          latest="$(gh api "repos/$GH_REPO/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false) | .tag_name | capture("^wave-ios-(?<run>[0-9]+)-[0-9]+$").run | tonumber] | max // 0')"
+          if (( latest > GITHUB_RUN_NUMBER )); then
+            echo "A newer Wave Player build is already available."
+            exit 0
+          fi
+
+          tag="wave-ios-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" release/WavePlayer.ipa \
+            --draft --target "$GITHUB_SHA" \
+            --title "Wave Player iOS · build ${GITHUB_RUN_NUMBER}" \
+            --notes "Build for ${GITHUB_SHA}. Download WavePlayer.ipa and open it in SideStore."
+          gh release edit "$tag" --draft=false --latest

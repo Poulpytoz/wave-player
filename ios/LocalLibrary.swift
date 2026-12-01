@@ -4,19 +4,20 @@ import UIKit
 
 struct LocalTrack: Codable {
     let id: String
-    let title: String
-    let artist: String
-    let album: String
-    let albumArtist: String
-    let genre: [String]
+    var title: String
+    var artist: String
+    var album: String
+    var albumArtist: String
+    var genre: [String]
     let duration: Double
     let relPath: String
     let filename: String
     let size: Int
     let addedAt: String
-    let coverUrl: String?
+    var coverUrl: String?
     let libraryFolderId: String
     let libraryFolderName: String
+    var replayGain: LocalReplayGain? = nil
 }
 
 struct LocalPlaylist: Codable {
@@ -30,14 +31,64 @@ struct LocalPlaylist: Codable {
 struct LocalIndex: Codable {
     var tracks: [LocalTrack] = []
     var favorites: Set<String> = []
+    var favoriteDates: [String: String]?
     var playlists: [LocalPlaylist] = []
     var queue: [String] = []
     var index = 0
     var position = 0.0
     var repeatMode: String?
     var shuffle: Bool?
+    var unshuffledQueue: [String]?
     var listening: [String: LocalListeningStats]?
     var searchHistory: [String]?
+    var disliked: Set<String>?
+    var preferences: LocalPreferences?
+    var playbackRate: Float?
+    var equalizer: LocalEqualizer?
+    var bookmarks: [String: [LocalBookmark]]?
+}
+
+struct LocalBookmark: Codable {
+    let id: String
+    let seconds: Double
+}
+
+struct LocalLoop: Codable {
+    let start: Double
+    let end: Double
+}
+
+struct LocalPreferences: Codable {
+    var resumeHeadphones = false
+    var keepScreenOn = false
+    var lockScreenArtwork = true
+    var coverBackdrop = true
+    var countedAfterPercent: Int?
+    var crossfadeSeconds: Int?
+    var gapless: Bool?
+    var replayGainMode: String?
+}
+
+struct PreferencesBackup: Codable {
+    let version: Int
+    let settings: LocalPreferences
+    let equalizer: LocalEqualizer?
+}
+
+struct LibraryBackup: Codable {
+    let version: Int
+    let entries: [LibraryBackupEntry]
+    let playlists: [LocalPlaylist]
+}
+
+struct LibraryBackupEntry: Codable {
+    let id: String
+    let path: String
+    let size: Int
+    let favorite: Bool
+    let favoriteDate: String?
+    let listening: LocalListeningStats?
+    let bookmarks: [LocalBookmark]
 }
 
 struct LocalListeningStats: Codable {
@@ -80,6 +131,29 @@ struct LocalLibrary {
 
     func coverURL(_ id: String) -> URL {
         media.appendingPathComponent(id).appendingPathComponent("cover.jpg")
+    }
+
+    func importCover(_ url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var error: NSError?
+        var jpeg: Data?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
+            let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            jpeg = source.flatMap { Self.thumbnail(from: $0) }
+        }
+        if let error { throw error }
+        guard let jpeg else { throw ImportError.unsupported }
+        return jpeg
+    }
+
+    private static func thumbnail(from source: CGImageSource) -> Data? {
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 600
+        ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.85)
     }
 
     func discard(_ track: LocalTrack) {
@@ -171,6 +245,16 @@ struct LocalLibrary {
         return peaks
     }
 
+    func lyrics(for track: LocalTrack) async -> String? {
+        let asset = AVURLAsset(url: audioURL(track))
+        if let value = try? await asset.load(.lyrics) {
+            let lyrics = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !lyrics.isEmpty else { return nil }
+            return String(lyrics.prefix(50000))
+        }
+        return nil
+    }
+
     private func copyTrack(_ source: URL, relativePath: String? = nil, folderName: String? = nil) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
@@ -211,12 +295,7 @@ struct LocalLibrary {
             var cover: String?
             if let data = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first?.dataValue,
                let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 600
-               ] as CFDictionary),
-               let jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.85) {
+               let jpeg = Self.thumbnail(from: source) {
                 try jpeg.write(to: coverURL(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 cover = "/cover/" + id
             }
@@ -229,7 +308,8 @@ struct LocalLibrary {
                 genre: (tag(.id3MetadataContentType, in: allMetadata) ?? tag(.commonIdentifierType)).map { [$0] } ?? [],
                 duration: player.duration, relPath: relativePath ?? source.lastPathComponent, filename: filename,
                 size: size, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
-                libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports")
+                libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports",
+                replayGain: LocalReplayGain(url: destination))
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

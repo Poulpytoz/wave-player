@@ -35,6 +35,11 @@ interface Props {
   coverSource?: (url: string) => string;
   views?: readonly LibraryView[];
   showSearch?: boolean;
+  preserveTrackOrder?: boolean;
+  allowReverseOrder?: boolean;
+  onAddSelection?: (ids: string[]) => void;
+  onDeleteSelection?: (ids: string[]) => void;
+  matchesSearch?: (track: Track, query: string) => boolean;
   preservePlaylistOrder?: boolean;
 }
 
@@ -95,6 +100,11 @@ export const Library = memo(function Library({
   onAddToQueue,
   coverSource = withAuthUrl,
   showSearch = true,
+  preserveTrackOrder = false,
+  allowReverseOrder = false,
+  onAddSelection,
+  onDeleteSelection,
+  matchesSearch,
   views = webViews,
   preservePlaylistOrder = false
 }: Props) {
@@ -105,6 +115,8 @@ export const Library = memo(function Library({
   const [folderFilter, setFolderFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('recent');
+  const [reverseOrder, setReverseOrder] = useState(false);
+  const [selection, setSelection] = useState<Set<string> | null>(null);
   const activeGenreFilter = active === 'tracks' ? 'all' : genreFilter;
   const trackListRef = useRef<HTMLDivElement | null>(null);
 
@@ -132,16 +144,17 @@ export const Library = memo(function Library({
       if (folderFilter !== 'all' && track.libraryFolderId !== folderFilter) return false;
       if (activeGenreFilter !== 'all' && !track.genre.includes(activeGenreFilter)) return false;
       if (!lowered) return true;
+      if (matchesSearch) return matchesSearch(track, query);
       return [track.title, track.artist, track.album, track.albumArtist, track.genre.join(' '), track.relPath]
         .join(' ')
         .toLocaleLowerCase()
         .includes(lowered);
     });
-  }, [activeGenreFilter, folderFilter, query, tracks]);
+  }, [activeGenreFilter, folderFilter, query, tracks, matchesSearch]);
 
   const sortedTracks = useMemo(
-    () => sortTracks(filteredTracks, sortKey, listeningStats),
-    [filteredTracks, listeningStats, sortKey]
+    () => preserveTrackOrder ? filteredTracks : sortTracks(filteredTracks, sortKey, listeningStats),
+    [filteredTracks, listeningStats, sortKey, preserveTrackOrder]
   );
 
   const filteredTrackIds = useMemo(() => new Set(filteredTracks.map((track) => track.id)), [filteredTracks]);
@@ -170,7 +183,7 @@ export const Library = memo(function Library({
     [albums, filteredTracks]
   );
 
-  const visibleTracks = useMemo(() => {
+  const orderedTracks = useMemo(() => {
     if (active === 'most-played') {
       return sortTracks(filteredTracks.filter(track => (listeningStats[track.id]?.playCount ?? 0) > 0), 'plays', listeningStats);
     }
@@ -186,6 +199,9 @@ export const Library = memo(function Library({
     }
     return sortedTracks;
   }, [active, favoriteSet, filteredTracks, listeningStats, openCollection, sortKey, sortedTracks, tracksById]);
+  const visibleTracks = useMemo(() => allowReverseOrder && reverseOrder ? [...orderedTracks].reverse() : orderedTracks,
+    [orderedTracks, allowReverseOrder, reverseOrder]);
+  const selectedIds = selection ? [...new Set(visibleTracks.filter(track => selection.has(track.id)).map(track => track.id))] : [];
 
   const collectionAlbums = useMemo(() => {
     if (!openCollection?.albumIds?.length) return [];
@@ -193,6 +209,13 @@ export const Library = memo(function Library({
   }, [albumsById, openCollection]);
 
   const playVisibleTrack = (track: Track) => {
+    if (selection) {
+      const next = new Set(selection);
+      if (next.has(track.id)) next.delete(track.id);
+      else next.add(track.id);
+      setSelection(next);
+      return;
+    }
     onPlay(track, visibleTracks.map((item) => item.id));
   };
 
@@ -229,10 +252,12 @@ export const Library = memo(function Library({
 
   useEffect(() => {
     setOpenCollection(null);
+    setSelection(null);
   }, [active]);
 
   useEffect(() => {
     setOpenCollection(null);
+    setSelection(null);
   }, [folderFilter, genreFilter, query]);
 
   useEffect(() => {
@@ -246,13 +271,13 @@ export const Library = memo(function Library({
         <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="Rechercher titre, artiste, album..." />
       </div>}
 
-      <div className="tabs" role="tablist">
+      {views.length > 0 && <div className="tabs" role="tablist">
         {views.map((tab) => (
           <button key={tab} className={active === tab ? 'selected' : ''} onClick={() => onActive(tab)}>
             {tab === 'tracks' ? 'Titres' : tab === 'most-played' ? 'Les plus écoutés' : tab === 'artists' ? 'Artistes' : tab === 'albums' ? 'Albums' : tab === 'playlists' ? 'Playlists' : tab === 'smart' ? 'Mix' : 'Favoris'}
           </button>
         ))}
-      </div>
+      </div>}
 
       <div className={active === 'tracks' ? 'library-filters titles-filters' : 'library-filters'}>
         <label>
@@ -271,12 +296,12 @@ export const Library = memo(function Library({
             </select>
           </label>
         )}
-        <label>
+        {!preserveTrackOrder && <label>
           <span>Tri</span>
           <select value={active === 'most-played' ? 'plays' : sortKey} disabled={active === 'most-played'} onChange={(event) => setSortKey(event.target.value as SortKey)}>
             {Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
 
       {openCollection && (
@@ -302,13 +327,30 @@ export const Library = memo(function Library({
 
       {active === 'most-played' && !visibleTracks.length && <p className="up-next-empty">Aucune écoute enregistrée pour cette sélection. Le classement apparaîtra après vos premières écoutes.</p>}
       {(active === 'tracks' || active === 'favorites' || active === 'most-played' || openCollection) && (
+        <>
+        {visibleTracks.length > 0 && (allowReverseOrder || onAddSelection) && <div className="library-track-tools">
+          {allowReverseOrder && <button type="button" aria-pressed={reverseOrder} onClick={() => setReverseOrder(!reverseOrder)}>
+            Inverser le tri
+          </button>}
+          {onAddSelection && (selection ? <>
+            <button type="button" onClick={() => setSelection(new Set(visibleTracks.map(track => track.id)))}>Tout sélectionner</button>
+            <button type="button" onClick={() => setSelection(null)}>Annuler</button>
+            <button type="button" disabled={!selectedIds.length} onClick={() => {
+              onAddSelection(selectedIds);
+              setSelection(null);
+            }}>Ajouter à la file ({selectedIds.length})</button>
+            {onDeleteSelection && <button type="button" disabled={!selectedIds.length}
+              onClick={() => onDeleteSelection(selectedIds)}>Supprimer ({selectedIds.length})</button>}
+          </> : <button type="button" onClick={() => setSelection(new Set())}>Sélectionner</button>)}
+        </div>}
         <div ref={trackListRef} className={visibleTracks.length > 80 ? 'track-list scrollable' : 'track-list'}>
           {visibleTracks.map((track, index) => (
             <article
               className={track.id === currentTrackId ? 'track-row current' : 'track-row'}
               key={track.id}
             >
-              <button className="row-main" onClick={() => playVisibleTrack(track)}>
+              <button className="row-main" aria-pressed={selection ? selection.has(track.id) : undefined}
+                onClick={() => playVisibleTrack(track)}>
                 <span className="track-index">{String(index + 1).padStart(2, '0')}</span>
                 <span className="thumb">
                   {track.coverUrl ? <img src={coverSource(track.coverUrl)} alt="" loading="lazy" decoding="async" /> : <ListMusic size={18} />}
@@ -320,7 +362,7 @@ export const Library = memo(function Library({
                 </span>
               </button>
               <span className="duration">{formatTime(track.duration)}</span>
-              <div className="track-actions">
+              {selection ? <span className="library-track-selection" aria-hidden="true">{selection.has(track.id) ? '✓' : '○'}</span> : <div className="track-actions">
                 <button className="queue-action" onClick={() => onPlayNext(track)} aria-label="Lire ensuite" title="Lire ensuite">
                   <ArrowRightToLine size={16} />
                 </button>
@@ -330,10 +372,11 @@ export const Library = memo(function Library({
                 <button className={favoriteSet.has(track.id) ? 'heart active' : 'heart'} onClick={() => onFavorite(track, !favoriteSet.has(track.id))} aria-label="Favori">
                   <Heart size={18} fill={favoriteSet.has(track.id) ? 'currentColor' : 'none'} />
                 </button>
-              </div>
+              </div>}
             </article>
           ))}
         </div>
+        </>
       )}
 
       {active === 'artists' && (
