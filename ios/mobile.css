@@ -280,8 +280,8 @@ body { overflow: auto; }
 @media (hover: none) {
   .offline-wave .track-row:not(.current):hover { background: transparent; }
 }
-@keyframes offline-track-in { from { transform: translateX(var(--offline-track-offset)); } to { transform: translateX(0); } }
-@keyframes offline-track-out { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--offline-track-offset))); } }
+@keyframes offline-track-in { from { transform: translateX(var(--offline-track-offset)); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes offline-track-out { from { transform: translateX(0); opacity: 1; } to { transform: translateX(calc(-1 * var(--offline-track-offset))); opacity: 0; } }
 @keyframes offline-backdrop-in { from { opacity: 0; } }
 @keyframes offline-backdrop-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
@@ -293,3 +293,91 @@ body { overflow: auto; }
 .offline-wave .library-track-tools button[aria-pressed=true] { color: #b7d1ff; background: #243659; }
 .offline-wave .row-main[aria-pressed=true] { background: #243659; border-radius: 8px; }
 .offline-wave .library-track-selection { padding: 0 12px; color: #b7d1ff; }
+
+/* iPhone visual system. Keep interaction geometry and player gestures intact. */
+.offline-wave {
+  --wave-surface: #182332;
+  --wave-surface-raised: #202e40;
+  --wave-line: #ffffff19;
+  --wave-accent: #8eddd5;
+  --wave-text-muted: #a7b8c9;
+  color: #f3f7fc;
+  background: radial-gradient(ellipse 120% 380px at 85% -100px, #29445a 0%, transparent 66%),
+    linear-gradient(180deg, #121b29 0%, #0c131e 75%);
+}
+.offline-wave button { -webkit-tap-highlight-color: transparent; }
+.offline-wave button:focus-visible, .offline-wave input:focus-visible, .offline-wave select:focus-visible {
+  outline: 2px solid var(--wave-accent); outline-offset: 2px;
+}
+.offline-wave button:disabled { opacity: .43; }
+.offline-wave .offline-header { min-height: 60px; padding: 4px 0 10px; }
+.offline-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.offline-brand-mark { display: grid; place-items: center; width: 43px; height: 43px; flex: none;
+  border: 1px solid #a7fff154; border-radius: 15px; color: #b7fff2;
+  background: linear-gradient(145deg, #34627a, #1b3c58 55%, #294060);
+  box-shadow: inset 0 1px #ffffff42, 0 7px 20px #0005; }
+.offline-brand small { display: block; color: var(--wave-accent); font-size: 9px; font-weight: 750; letter-spacing: .15em; }
+.offline-brand h1 { margin-top: 2px; font-size: clamp(21px, 6vw, 27px); font-weight: 750; letter-spacing: -.045em; }
+.offline-wave > .offline-header .offline-folder-nav { gap: 5px; }
+.offline-wave > .offline-header .offline-folder-nav button { display: grid; place-items: center; width: 43px; height: 43px; padding: 0;
+  border: 1px solid var(--wave-line); border-radius: 15px; background: #ffffff0b; color: #d7e8f4; }
+.offline-wave > .offline-header .offline-folder-nav button:active { background: #8eddd527; }
+.offline-wave .library h2, .offline-wave .offline-imported-folders-title { letter-spacing: -.025em; }
+.offline-wave .track-row { margin: 3px 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 14px; }
+.offline-wave .track-row.current { border-color: #8eddd536; background: #8eddd51c; box-shadow: none; }
+.offline-wave .track-row .row-main { min-height: 52px; }
+.offline-wave .track-copy strong { color: #f3f7fc; font-weight: 620; }
+.offline-wave .track-copy small { color: var(--wave-text-muted); }
+.offline-wave .thumb { border-radius: 10px; background: #274057; color: var(--wave-accent); }
+.offline-wave .library-track-tools button, .offline-folder-nav button, .offline-settings-actions button,
+.offline-collection-actions button { border: 1px solid var(--wave-line); border-radius: 12px; background: #ffffff0c; }
+.offline-wave .library-track-tools button[aria-pressed=true], .offline-folder-nav button[aria-pressed=true],
+.offline-folder-nav button[aria-current] { color: #b9fff0; border-color: #8eddd578; background: #8eddd520; }
+.offline-collections { gap: 10px; }
+.offline-collections button { min-height: 66px; padding: 11px; border-color: var(--wave-line); border-radius: 17px;
+  background: linear-gradient(145deg, #243549, #182739); box-shadow: inset 0 1px #ffffff13; font-size: 14px; }
+.offline-collections button[aria-pressed=true] { border-color: #8eddd578; background: #28474e; }
+.offline-collections button svg { color: var(--wave-accent); }
+.offline-collections button small { color: var(--wave-text-muted); }
+.offline-player:not(.offline-player-expanded) { bottom: max(8px, env(safe-area-inset-bottom)); padding: 7px;
+  border: 1px solid #a6d9db3b; border-radius: 23px;
+  background: #1b2939; box-shadow: 0 16px 45px #000a, inset 0 1px #ffffff1b; }
+.offline-mini-progress { border-radius: 17px; background: #ffffff0a; }
+.offline-mini-cover { border-radius: 11px; background: #315367; color: #c1fff2; }
+.offline-mini-details strong { font-weight: 680; }
+.offline-mini-details small { color: var(--wave-text-muted); }
+.offline-mini-progress progress::-webkit-progress-value { background: var(--wave-accent); }
+.offline-player-shortcuts { gap: 2px; padding-top: 5px; border-color: var(--wave-line); }
+.offline-player-shortcuts button { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 3px;
+  min-height: 53px; padding: 3px 1px; border-radius: 12px; color: #bbcbd9; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.offline-player-shortcuts button svg { color: var(--wave-accent); }
+.offline-player-shortcuts button:active { background: #ffffff13; }
+.offline-player-expanded { background: radial-gradient(ellipse 110% 50% at 50% 10%, #273e52, transparent 80%), #111b29; }
+.offline-player-expanded .offline-player-cover, .offline-player-expanded .offline-cover-empty { border-radius: 22px;
+  box-shadow: 0 24px 48px #0008, 0 0 0 1px #ffffff22; }
+.offline-player-expanded .offline-player-title strong { font-size: clamp(21px, 6vw, 28px); letter-spacing: -.035em; }
+.offline-player-expanded .offline-player-title small { color: #b8c9d8; }
+.offline-transport button { border: 1px solid #ffffff16; background: #ffffff12; }
+.offline-transport .offline-transport-main { border: 0; color: #102430;
+  background: linear-gradient(145deg, #c0fff0, #79d8d0); box-shadow: 0 8px 26px #6dd9ce42; }
+.offline-player-options button { border-radius: 13px; }
+.offline-player-options button[aria-pressed=true] { color: var(--wave-accent); }
+.offline-search-page { color: #f3f7fc; background: radial-gradient(ellipse at 85% -10%, #263c50, transparent 55%), #111b29;
+  padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.offline-search-page .offline-header h1 { font-size: 23px; letter-spacing: -.04em; }
+.offline-collection-menu button { gap: 12px; min-height: 62px; padding: 9px 10px; border-bottom-color: var(--wave-line); border-radius: 12px; }
+.offline-collection-icon { border-radius: 13px; color: #a9f3e8; background: #315262; }
+.offline-settings-page { background: radial-gradient(ellipse at 75% 0, #2a4357, #111b29 55%); }
+.offline-settings-page .offline-settings-header { border-color: #ffffff22; background: #1c2a3c; box-shadow: 0 8px 24px #0004; }
+.offline-settings-menu button { min-height: 76px; border-color: var(--wave-line); border-radius: 17px;
+  background: linear-gradient(145deg, #243548, #1a2a3b); box-shadow: inset 0 1px #ffffff14; }
+.offline-settings-menu li:nth-child(3n + 2) .offline-collection-icon { color: #e3c9f8; background: #4a3b5f; }
+.offline-settings-menu li:nth-child(3n) .offline-collection-icon { color: #b8f1d8; background: #315846; }
+.offline-settings-page .offline-settings { border-color: var(--wave-line); background: #1c2b3d; }
+.offline-settings-page .offline-settings > label + label { border-color: var(--wave-line); }
+.offline-wave input[type=range], .offline-wave input[type=checkbox] { accent-color: var(--wave-accent); }
+@media (max-width: 370px) {
+  .offline-brand small { font-size: 8px; }
+  .offline-wave > .offline-header .offline-folder-nav button { width: 39px; height: 39px; }
+  .offline-player-shortcuts button { font-size: 9px; }
+}

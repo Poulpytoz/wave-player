@@ -212,7 +212,7 @@ function Wave() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [settingsSearch, setSettingsSearch] = useState<string | null>(null);
-  const settingsSwipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
+  const settingsSwipe = useRef<{ x: number; y: number } | null>(null);
   const suppressSettingsClick = useRef(false);
   const [equalizerOpen, setEqualizerOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
@@ -772,7 +772,8 @@ function Wave() {
   return (
     <main className="offline-wave offline-wave-has-player">
       <header className="offline-header">
-        <h1>Wave Player</h1>
+        <div className="offline-brand"><span className="offline-brand-mark" aria-hidden="true"><AudioLines size={22} strokeWidth={2.2} /></span>
+          <div><small>VOTRE MUSIQUE, PARTOUT</small><h1>Wave Player</h1></div></div>
         <div className="offline-folder-nav">
           <button aria-label="Ouvrir la recherche" onClick={openSearch}><Search size={20} /></button>
           <button aria-label="Statistiques" aria-expanded={statisticsOpen} onClick={() => {
@@ -832,28 +833,26 @@ function Wave() {
           event.preventDefault();
           event.stopPropagation();
         }}
-        onPointerDown={event => {
+        onTouchStart={event => {
           suppressSettingsClick.current = false;
-          if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('input, select, textarea, .offline-eq-grid')) return;
-          settingsSwipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+          if (event.touches.length !== 1 || (event.target as Element).closest('input, select, textarea, .offline-eq-grid')) return;
+          settingsSwipe.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         }}
-        onPointerMove={event => {
+        onTouchMove={event => {
           const start = settingsSwipe.current;
-          if (!start || start.pointer !== event.pointerId) return;
-          const distance = start.x - event.clientX;
-          if (distance < 48 || distance < Math.abs(event.clientY - start.y) * 1.5) return;
-          settingsSwipe.current = null;
-          suppressSettingsClick.current = true;
-          goBackSettings();
+          if (!start || event.touches.length !== 1) return;
+          const distance = start.x - event.touches[0].clientX;
+          if (distance > 16 && distance > Math.abs(event.touches[0].clientY - start.y) * 1.5) event.preventDefault();
         }}
-        onPointerCancel={() => { settingsSwipe.current = null; }}
-        onPointerUp={event => {
+        onTouchCancel={() => { settingsSwipe.current = null; }}
+        onTouchEnd={event => {
           const start = settingsSwipe.current;
           settingsSwipe.current = null;
-          if (start?.pointer !== event.pointerId) return;
-          const distance = start.x - event.clientX;
-          if (distance < 64 || distance < Math.abs(event.clientY - start.y) * 1.5) return;
+          if (!start || event.changedTouches.length !== 1) return;
+          const distance = start.x - event.changedTouches[0].clientX;
+          if (distance < 64 || distance < Math.abs(event.changedTouches[0].clientY - start.y) * 1.5) return;
           event.preventDefault();
+          suppressSettingsClick.current = true;
           goBackSettings();
         }}>
         <header className="offline-header offline-settings-header">
@@ -1388,7 +1387,7 @@ function Wave() {
               <LayoutGrid size={17} /> Collection
             </button>
             <button type="button" aria-label="Ouvrir l’égaliseur" aria-expanded={equalizerOpen} onClick={() => setEqualizerOpen(true)}>
-              <ChartNoAxesColumn size={20} aria-hidden="true" />
+              <ChartNoAxesColumn size={20} aria-hidden="true" /><span>Égaliseur</span>
             </button>
             <button type="button" aria-label="Rechercher depuis le lecteur" onClick={openSearch}><Search size={17} /> Rechercher</button>
             <button type="button" disabled={!current} onClick={openQueue}><ListMusic size={17} /> À suivre</button>
