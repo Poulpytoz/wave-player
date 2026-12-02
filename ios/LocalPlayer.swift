@@ -438,9 +438,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         return Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
     }
 
-    func play(_ id: String, in queue: [String], preserveOrder: Bool = false) {
+    @discardableResult
+    func play(_ id: String, in queue: [String], preserveOrder: Bool = false) -> Bool {
         let known = Set(state.tracks.map(\.id))
-        guard known.contains(id) else { return }
+        guard known.contains(id) else { return false }
         rememberLongTrackPosition()
         state.queue = queue.filter { known.contains($0) }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
@@ -452,7 +453,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         } else {
             state.unshuffledQueue = nil
         }
-        jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0, rememberCurrent: false)
+        return jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0, rememberCurrent: false)
     }
 
     func applyScannedTags(_ scanned: [LocalTrack], original: [LocalTrack]) {
@@ -608,6 +609,23 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         persist()
         publish()
+    }
+
+    func shuffleTracks(_ ids: [String]) {
+        let known = Set(state.tracks.map(\.id))
+        var seen = Set<String>()
+        let tracks = ids.filter { known.contains($0) && seen.insert($0).inserted }
+        guard let first = tracks.randomElement() else { return }
+        state.shuffle = true
+        if let current, tracks.contains(current.id) {
+            state.unshuffledQueue = tracks
+            state.queue = [current.id] + tracks.filter { $0 != current.id }.shuffled()
+            state.index = 0
+            persist()
+            publish()
+        } else {
+            play(first, in: tracks)
+        }
     }
 
     func setShuffle(_ enabled: Bool) {
@@ -914,8 +932,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     @discardableResult
     func previous() -> Bool {
-        guard state.queue.indices.contains(state.index) else { return false }
-        if position >= 3 || state.index == 0 { return seek(0) }
+        guard state.index > 0, state.queue.indices.contains(state.index) else { return false }
         return manualJump(to: state.index - 1)
     }
 

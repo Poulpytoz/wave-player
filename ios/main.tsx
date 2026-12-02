@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, ChevronDown, Compass, Download, Folder, GripVertical, Heart, History, ListMusic, Pause, Play, Plus, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, ChevronUp, Compass, Download, Folder, GripVertical, Heart, History, ListMusic, Pause, Play, Plus, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, X } from 'lucide-react';
 import { Library, type LibraryView } from '../src/components/Library';
 import { formatTime } from '../src/lib/format';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../src/types/music';
@@ -40,6 +40,7 @@ declare global {
   interface Window {
     waveState: (state: Snapshot) => void;
     waveProgress: (seconds: number) => void;
+    waveSeekComplete: (request: number, seconds: number) => void;
     waveStatistics: (daily: DailyListening) => void;
     wavePeaks: (result: { id: string; peaks?: number[] }) => void;
     webkit?: { messageHandlers: { wave: { postMessage: (message: object) => void } } };
@@ -136,7 +137,7 @@ function waveformPath(peaks: number[]) {
   }).join('');
 }
 
-function pointerPosition(event: PointerEvent<HTMLInputElement>, duration: number) {
+function pointerPosition(event: PointerEvent<HTMLDivElement>, duration: number) {
   const { left, width } = event.currentTarget.getBoundingClientRect();
   return width ? duration * Math.min(1, Math.max(0, (event.clientX - left) / width)) : 0;
 }
@@ -175,7 +176,11 @@ function Wave() {
   const [waveforms, setWaveforms] = useState<Map<string, { id: string; peaks?: number[] }>>(() => new Map());
   const [seekPreview, setSeekPreview] = useState<{ id: string; seconds: number }>();
   const seekPointer = useRef<number | null>(null);
+  const seekSequence = useRef(0);
+  const pendingSeek = useRef<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [foldersOpen, setFoldersOpen] = useState(false);
+  const [shuffleOpen, setShuffleOpen] = useState(false);
   const [statisticsOpen, setStatisticsOpen] = useState(false);
   const [dailyListening, setDailyListening] = useState<DailyListening>();
   const [loopStart, setLoopStart] = useState<{ trackId: string; seconds: number }>();
@@ -204,6 +209,23 @@ function Wave() {
   const [confirmPlaylistDelete, setConfirmPlaylistDelete] = useState(false);
   const currentId = state?.queue[state.index];
   const tracksById = useMemo(() => new Map(state?.tracks.map(track => [track.id, track])), [state?.tracks]);
+  const currentTrack = currentId ? tracksById.get(currentId) : undefined;
+  const latestTrack = useRef(currentTrack);
+  latestTrack.current = currentTrack;
+  const allFolders = useMemo(() => {
+    const entries = new Map<string, { path: string[]; count: number }>();
+    for (const track of state?.tracks ?? []) {
+      const path = trackFolder(track);
+      for (let depth = 1; depth <= path.length; depth++) {
+        const parts = path.slice(0, depth);
+        const key = JSON.stringify(parts);
+        const entry = entries.get(key);
+        if (entry) entry.count++;
+        else entries.set(key, { path: parts, count: 1 });
+      }
+    }
+    return [...entries.values()].sort((a, b) => a.path.join(' / ').localeCompare(b.path.join(' / '), 'fr', { numeric: true }));
+  }, [state?.tracks]);
   const audioSize = useMemo(() => (state?.tracks ?? []).reduce((total, track) => total + track.size, 0), [state?.tracks]);
   const waveform = currentId ? waveforms.get(currentId) : undefined;
   const peaks = waveform?.peaks;
@@ -224,11 +246,11 @@ function Wave() {
     return searchTerms.every(term => text.includes(term));
   }, [searchScope, searchTerms]);
   const visibleLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
-    (!state?.preferences.hideShortTracks || track.duration >= 30) &&
+    (!state?.preferences.hideShortTracks || track.duration >= 30 || (folder !== null && track.id === currentId)) &&
     (!trackCategory || (trackCategory.field === 'album' ? albumKey(track) === trackCategory.value
       : trackCategory.field === 'genre' ? track.genre.includes(trackCategory.value)
       : track[trackCategory.field] === trackCategory.value))),
-  [state?.tracks, state?.preferences.hideShortTracks, trackCategory]);
+  [state?.tracks, state?.preferences.hideShortTracks, trackCategory, folder, currentId]);
   const folders = useMemo(() => {
     const children = new Map<string, number>();
     const tracks: Track[] = [];
@@ -266,6 +288,17 @@ function Wave() {
     };
   }, [visibleLibrary, state?.favorites, state?.favoriteDates, state?.listening, state?.disliked]);
   const collectionToPlay = collection ? collections[collection] : [];
+  const shuffleChoices = useMemo(() => {
+    const tracks = state?.tracks ?? [];
+    const folderPath = currentTrack ? JSON.stringify(trackFolder(currentTrack)) : '';
+    const favorites = new Set(state?.favorites);
+    return [
+      { label: 'Toute la bibliothèque', tracks },
+      { label: 'Dossier en cours', tracks: tracks.filter(track => JSON.stringify(trackFolder(track)) === folderPath) },
+      { label: 'Les plus écoutés', tracks: tracks.filter(track => (state?.listening[track.id]?.playCount ?? 0) > 0) },
+      { label: 'Favoris', tracks: tracks.filter(track => favorites.has(track.id)) },
+    ];
+  }, [state?.tracks, state?.favorites, state?.listening, currentTrack]);
   const searchLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
     (!state?.preferences.hideShortTracks || track.duration >= 30) && matchesSearch(track)),
   [state?.tracks, state?.preferences.hideShortTracks, matchesSearch]);
@@ -287,7 +320,7 @@ function Wave() {
 
   useEffect(() => {
     if (!revealTrack) return;
-    document.querySelector('.offline-wave .track-row.current')?.scrollIntoView({ block: 'center' });
+    document.querySelector('.offline-wave .track-row.current')?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }, [revealTrack]);
 
   useEffect(() => {
@@ -300,9 +333,14 @@ function Wave() {
       setState(next);
       if (next.openPlayer) setExpanded(true);
       setPosition(next.position);
-      if (seekPointer.current === null) setSeekPreview(undefined);
     };
     window.waveProgress = setPosition;
+    window.waveSeekComplete = (request, seconds) => {
+      if (request !== pendingSeek.current) return;
+      pendingSeek.current = null;
+      setPosition(seconds);
+      if (seekPointer.current === null) setSeekPreview(undefined);
+    };
     window.waveStatistics = setDailyListening;
     window.wavePeaks = result => setWaveforms(previous => {
       const recent = new Map(previous);
@@ -329,6 +367,7 @@ function Wave() {
 
   useEffect(() => {
     seekPointer.current = null;
+    pendingSeek.current = null;
     setSeekPreview(undefined);
     if (currentId) send('waveform', { id: currentId });
   }, [currentId]);
@@ -339,12 +378,18 @@ function Wave() {
   }, []);
 
   const playTrack = useCallback((track: Track, queue: string[]) => {
-    send('play', { id: track.id, queue });
-    setExpanded(true);
+    send('play', { id: track.id, queue, openPlayer: true });
   }, []);
 
   if (!state) return <p role="status">{window.webkit ? 'Chargement de la bibliothèque…' : 'Ouvrez Wave Player sur iPhone.'}</p>;
-  const current = currentId ? tracksById.get(currentId) : undefined;
+  const current = currentTrack;
+  const seekTo = (seconds: number) => {
+    if (!current) return;
+    const request = ++seekSequence.current;
+    pendingSeek.current = request;
+    setSeekPreview({ id: current.id, seconds });
+    send('seek', { id: current.id, position: seconds, request });
+  };
   const displayPosition = seekPreview && seekPreview.id === currentId ? seekPreview.seconds : position;
   const start = loopStart && loopStart.trackId === currentId ? loopStart.seconds : undefined;
   const bookmarks = state.bookmarks ?? [];
@@ -369,18 +414,33 @@ function Wave() {
     {full && <button className="offline-skip" aria-label="Avancer de 10 secondes" onClick={() => send('skip', { seconds: 10 })}>+10 s</button>}
     <button aria-label="Suivant" disabled={!state.canAdvance} onClick={() => changeTrack('next')}><SkipForward fill="currentColor" /></button>
   </div>;
-  const dismissPlayer = () => {
+  const locateTrack = (track: Track) => {
+    setCollection(null);
+    setTrackCategory(undefined);
+    setFolder(trackFolder(track));
+    setView('tracks');
+    setQuery('');
+    setSearchOpen(false);
+    setHistoryOpen(false);
+    setRevealTrack(value => value + 1);
+  };
+  const dismissPlayer = (reveal = true) => {
     if (closingAnimation.current) return;
+    const close = () => {
+      setExpanded(false);
+      setShuffleOpen(false);
+      if (reveal && latestTrack.current) locateTrack(latestTrack.current);
+    };
     const panel = playerPanel.current;
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setExpanded(false);
+      close();
       return;
     }
     const animation = panel.animate([{ opacity: 1, transform: 'translateY(0)' },
       { opacity: 0, transform: 'translateY(36px)' }], { duration: 210, easing: 'ease-out', fill: 'forwards' });
     closingAnimation.current = animation;
     void animation.finished.then(() => {
-      flushSync(() => setExpanded(false));
+      flushSync(close);
       animation.cancel();
       closingAnimation.current = null;
     }, () => { closingAnimation.current = null; });
@@ -487,7 +547,7 @@ function Wave() {
     setView('tracks');
     setQuery('');
     setHistoryOpen(false);
-    if (expanded) dismissPlayer();
+    if (expanded) dismissPlayer(false);
   };
   const playFolder = (random: boolean) => playTracks(
     [...folders.subtree].sort((a, b) => a.relPath.localeCompare(b.relPath, 'fr', { numeric: true })),
@@ -512,7 +572,12 @@ function Wave() {
         </div>
       </header>
       {statisticsOpen && <ListeningStatistics daily={dailyListening} tracks={tracksById} />}
-      {settingsOpen && <section className="offline-settings" aria-label="Réglages de Wave Player">
+      {settingsOpen && <section className="offline-search-page" aria-label="Réglages de Wave Player">
+        <header className="offline-header">
+          <button onClick={() => setSettingsOpen(false)}>‹ Retour</button><h1>Réglages</h1>
+        </header>
+        <div className="offline-settings">
+        {state.message && <p role="status">{state.message}</p>}
         <details className="offline-equalizer-settings">
           <summary>Égaliseur</summary>
           <EqualizerPanel key={JSON.stringify(state.equalizer)} settings={state.equalizer}
@@ -581,6 +646,7 @@ function Wave() {
           </div>
           <p>Pour libérer de l’espace, utilise Sélectionner dans la liste des titres.</p>
         </details>
+        </div>
       </section>}
       <p role="status">{state.message || (state.tracks.length ? '' : 'Importez vos morceaux pour les écouter hors ligne.')}</p>
       {searchOpen && <section className="offline-search-page" aria-label="Recherche">
@@ -638,13 +704,27 @@ function Wave() {
         <button type="button" aria-pressed={!folder && !collection && !trackCategory} onClick={() => openCategory()}>
           <ListMusic size={17} /> Collection
         </button>
-        <button type="button" aria-pressed={folder !== null} onClick={() => openCategory(undefined, [])}>
+        <button type="button" aria-expanded={foldersOpen} onClick={() => setFoldersOpen(true)}>
           <Folder size={17} /> Dossiers
         </button>
         <button disabled={state.importing} onClick={() => send(folder ? 'importFolder' : 'import')}>
           <Download size={17} /> {folder ? 'Importer un dossier' : 'Importer'}
         </button>
       </nav>
+      {foldersOpen && <section className="offline-search-page" aria-label="Tous les dossiers">
+        <header className="offline-header">
+          <button onClick={() => setFoldersOpen(false)}>‹ Retour</button><h1>Tous les dossiers</h1>
+        </header>
+        {allFolders.map(({ path, count }) => <button type="button" className="offline-folder-row"
+          key={JSON.stringify(path)} onClick={() => {
+            openCategory(undefined, path);
+            setFoldersOpen(false);
+            window.scrollTo(0, 0);
+          }}>
+          <Folder size={18} /><span>{path.join(' / ')}</span><small>{count} {count === 1 ? 'titre' : 'titres'}</small>
+        </button>)}
+        {!allFolders.length && <p>Aucun dossier importé.</p>}
+      </section>}
       {trackCategory && <div className="offline-folder-nav">
         <strong>{trackCategory.label}</strong>
         <button onClick={() => openCategory()}>Toute la collection</button>
@@ -674,7 +754,7 @@ function Wave() {
       </section>}
       {folder && <section className="offline-folders" aria-label="Arborescence des dossiers">
         <nav className="offline-folder-nav" aria-label="Chemin du dossier">
-          <button type="button" onClick={() => setFolder([])}>Tous les dossiers</button>
+          <button type="button" onClick={() => setFoldersOpen(true)}>Tous les dossiers</button>
           {folder.map((part, index) => <button key={index} type="button"
             aria-current={index === folder.length - 1 ? 'location' : undefined}
             onClick={() => setFolder(folder.slice(0, index + 1))}>{part}</button>)}
@@ -699,7 +779,7 @@ function Wave() {
             setPlaylistSelection(undefined);
           }} />
       </section>}
-      {(!folder || folders.tracks.length > 0) && <Library key={collection ?? folder?.join('/') ?? 'collection'}
+      {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, revealTrack])}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         views={folder || collection ? emptyViews : views} preservePlaylistOrder preserveTrackOrder={collection !== null} allowReverseOrder
@@ -776,10 +856,7 @@ function Wave() {
           {expanded && current.coverUrl && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
             <img src={current.coverUrl} alt="" draggable={false} />
           </div>}
-          {expanded && <div className="offline-player-heading">
-            <button type="button" onClick={dismissPlayer} aria-label="Réduire le lecteur"><ChevronDown /></button>
-            <span>En cours de lecture</span>
-          </div>}
+          {expanded && <button className="offline-dismiss-accessible" type="button" onClick={() => dismissPlayer()}>Réduire le lecteur</button>}
           <div className={expanded ? 'offline-player-scroll' : undefined}>
           {expanded && <div className="offline-swipe-surface" onPointerDown={startGesture} onPointerMove={moveGesture}
             onPointerUp={finishGesture} onPointerCancel={resetGesture} onLostPointerCapture={resetGesture}>
@@ -795,13 +872,14 @@ function Wave() {
           {!expanded && <button className="offline-current offline-mini-progress" aria-label="Ouvrir le lecteur"
             onClick={() => setExpanded(true)}>
             <progress aria-label="Progression du morceau" max={current.duration || 1} value={displayPosition} />
+            <ChevronUp size={18} aria-hidden="true" />
           </button>}
           {expanded && <div className="offline-player-options">
             <button aria-pressed={state.favorites.includes(current.id)} aria-label="Favori"
               onClick={() => send('favorite', { id: current.id, favorite: !state.favorites.includes(current.id) })}><Heart size={20} /></button>
             <button aria-pressed={state.disliked.includes(current.id)} aria-label="Je n’aime pas ce titre"
               onClick={() => send('dislike', { id: current.id, enabled: !state.disliked.includes(current.id) })}><ThumbsDown size={18} /></button>
-            <button aria-pressed={state.shuffle} onClick={() => send('shuffle', { enabled: !state.shuffle })}>
+            <button aria-expanded={shuffleOpen} aria-pressed={state.shuffle} onClick={() => setShuffleOpen(!shuffleOpen)}>
               <Shuffle size={18} /> Aléatoire
             </button>
             <button aria-pressed={state.repeatMode !== 'off'} onClick={() => {
@@ -809,11 +887,44 @@ function Wave() {
               send('repeat', { mode: next });
             }}>↻ {repeatLabels[state.repeatMode] ?? 'Répéter'}</button>
           </div>}
+          {expanded && shuffleOpen && <section className="offline-shuffle-options" aria-label="Options de lecture aléatoire">
+            {shuffleChoices.map(({ label, tracks }) => <button type="button" key={label} disabled={!tracks.length}
+              onClick={() => {
+                send('shuffleTracks', { ids: tracks.map(track => track.id) });
+                setShuffleOpen(false);
+              }}>{label}</button>)}
+            {state.shuffle && <button type="button" onClick={() => {
+              send('shuffle', { enabled: false });
+              setShuffleOpen(false);
+            }}>Désactiver l’aléatoire</button>}
+          </section>}
           {expanded && <div className="offline-progress">
             <div className="offline-progress-time">
               <span>{formatTime(displayPosition)}</span>
             </div>
-            <div className={expanded && peaks ? 'offline-seek offline-seek-wave' : 'offline-seek'}>
+            <div className={expanded && peaks ? 'offline-seek offline-seek-wave' : 'offline-seek'}
+              onPointerDown={event => {
+                if (!peaks || !event.isPrimary || event.button !== 0) return;
+                event.preventDefault();
+                seekPointer.current = event.pointerId;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
+              }}
+              onPointerMove={event => {
+                if (seekPointer.current === event.pointerId) {
+                  setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
+                }
+              }}
+              onPointerUp={event => {
+                if (seekPointer.current !== event.pointerId) return;
+                seekPointer.current = null;
+                seekTo(pointerPosition(event, current.duration));
+              }}
+              onLostPointerCapture={event => {
+                if (seekPointer.current !== event.pointerId) return;
+                seekPointer.current = null;
+                setSeekPreview(undefined);
+              }}>
               {expanded && wavePath && <svg className="offline-waveform" viewBox="0 0 480 96" preserveAspectRatio="none" aria-hidden="true">
                 <defs><clipPath id="offline-wave-played"><rect width={waveProgress} height="96" /></clipPath></defs>
                 <path d={wavePath} fill="#526284" />
@@ -829,39 +940,7 @@ function Wave() {
               </div>}
               <input aria-label="Position de lecture" aria-valuetext={formatTime(displayPosition)} type="range"
                 min={0} max={current.duration} step={0.1} value={Math.min(displayPosition, current.duration)}
-                onPointerDown={event => {
-                  if (!event.isPrimary || event.button !== 0) return;
-                  seekPointer.current = event.pointerId;
-                  if (expanded && peaks) {
-                    event.preventDefault();
-                    event.currentTarget.setPointerCapture(event.pointerId);
-                    setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
-                  }
-                }}
-                onPointerMove={event => {
-                  if (expanded && peaks && seekPointer.current === event.pointerId) {
-                    setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
-                  }
-                }}
-                onPointerUp={event => {
-                  if (seekPointer.current !== event.pointerId) return;
-                  seekPointer.current = null;
-                  const seconds = expanded && peaks ? pointerPosition(event, current.duration) : Number(event.currentTarget.value);
-                  setSeekPreview({ id: current.id, seconds });
-                  send('seek', { position: seconds });
-                }}
-                onPointerCancel={() => { seekPointer.current = null; setSeekPreview(undefined); }}
-                onLostPointerCapture={event => {
-                  if (seekPointer.current === event.pointerId) { seekPointer.current = null; setSeekPreview(undefined); }
-                }}
-                onBlur={() => {
-                  if (seekPointer.current !== null) { seekPointer.current = null; setSeekPreview(undefined); }
-                }}
-                onChange={event => {
-                  const seconds = Number(event.target.value);
-                  setSeekPreview({ id: current.id, seconds });
-                  if (seekPointer.current === null) send('seek', { position: seconds });
-                }} />
+                onChange={event => seekTo(Number(event.target.value))} />
             </div>
             <div className="offline-progress-time offline-progress-end">
               <span>{formatTime(current.duration)}</span>
@@ -958,14 +1037,7 @@ function Wave() {
           </details>}
           </div>
           {!expanded && <nav className="offline-player-shortcuts" aria-label="Raccourcis du lecteur">
-            <button type="button" onClick={() => {
-              setCollection(null);
-              setTrackCategory(undefined);
-              setFolder(trackFolder(current));
-              setQuery('');
-              setHistoryOpen(false);
-              setRevealTrack(value => value + 1);
-            }}><Folder size={17} /> Dossier en cours</button>
+            <button type="button" onClick={() => locateTrack(current)}><Folder size={17} /> Dossier en cours</button>
             <button type="button" aria-label="Rechercher depuis le lecteur" onClick={openSearch}><Search size={17} /> Rechercher</button>
             <button type="button" onClick={() => {
               setExpanded(true);

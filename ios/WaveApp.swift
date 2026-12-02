@@ -164,7 +164,12 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if let ids = data["ids"] as? [String] { confirmTrackDeletion(ids) }
         case "saveSearch", "removeSearch", "clearSearch":
             player.updateSearchHistory(data["query"] as? String ?? "", action: action)
-        case "play": player.play(id, in: data["queue"] as? [String] ?? [], preserveOrder: data["preserveOrder"] as? Bool == true)
+        case "play":
+            if player.play(id, in: data["queue"] as? [String] ?? [], preserveOrder: data["preserveOrder"] as? Bool == true),
+               data["openPlayer"] as? Bool == true {
+                openPlayerOnNextSnapshot = true
+                sendState()
+            }
         case "rescanTags": confirmRescan()
         case "pause": player.pause()
         case "resume": player.resume()
@@ -172,8 +177,17 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "next": player.next()
         case "repeat": player.setRepeat(data["mode"] as? String ?? "")
         case "shuffle": player.setShuffle(data["enabled"] as? Bool == true)
+        case "shuffleTracks": player.shuffleTracks(data["ids"] as? [String] ?? [])
         case "jump": if let index = data["index"] as? Int { player.jump(to: index) }
-        case "seek": if let position = data["position"] as? Double { player.seek(position) }
+        case "seek":
+            if let position = data["position"] as? Double {
+                if id.isEmpty || (player.state.queue.indices.contains(player.state.index) && player.state.queue[player.state.index] == id) {
+                    player.seek(position)
+                }
+                if let request = data["request"] as? Int {
+                    web.evaluateJavaScript("window.waveSeekComplete?.(\(request), \(player.position))")
+                }
+            }
         case "skip":
             if let seconds = data["seconds"] as? Int, seconds == -10 || seconds == 10 {
                 player.seek(player.position + Double(seconds))

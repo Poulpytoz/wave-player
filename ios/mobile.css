@@ -40,8 +40,10 @@ body { overflow: auto; }
   animation: offline-player-in 220ms ease-out both;
 }
 .offline-player-scroll { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-.offline-player-heading, .offline-player-options { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.offline-player-heading button, .offline-player-options button, .offline-player-options select { min-height: 44px; }
+.offline-player-options { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.offline-player-options button, .offline-player-options select { min-height: 44px; }
+.offline-dismiss-accessible { position: absolute; clip-path: inset(50%); }
+.offline-dismiss-accessible:focus-visible { clip-path: none; z-index: 1; }
 .offline-player-options button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; }
 .offline-player-options button[aria-pressed=true] { color: #82adff; border-color: currentColor; }
 .offline-player-backdrop { position: absolute; z-index: -1; inset: 0 0 auto; height: 65%; overflow: hidden; pointer-events: none; }
@@ -83,9 +85,9 @@ body { overflow: auto; }
 .offline-folder-row span { flex: 1; overflow-wrap: anywhere; }
 .offline-seek { flex: 1; min-width: 0; display: grid; align-items: center; }
 .offline-seek input { width: 100%; margin: 0; min-height: 44px; }
-.offline-seek-wave { position: relative; }
+.offline-seek-wave { position: relative; touch-action: none; cursor: pointer; }
 .offline-waveform { display: block; width: 100%; height: clamp(64px, 12dvh, 104px); overflow: hidden; }
-.offline-seek-wave input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.offline-seek-wave input { position: absolute; inset: 0; height: 100%; opacity: 0; pointer-events: none; }
 .offline-seek-wave:focus-within { outline: none; }
 .offline-sleep, .offline-queue-row, .offline-queue-row div { display: flex; align-items: center; gap: 6px; }
 .offline-sleep { flex-wrap: wrap; margin-top: 8px; }
@@ -115,7 +117,7 @@ body { overflow: auto; }
   padding: 12px clamp(12px, 4vw, 24px) 24px;
   background: linear-gradient(160deg, #182338 0, #101521 230px, #0d121c 100%);
 }
-.offline-wave-has-player { padding-bottom: 155px; }
+.offline-wave-has-player { padding-bottom: 175px; }
 .offline-wave .library {
   flex: 1 0 auto;
   padding: 10px 0 0;
@@ -163,7 +165,6 @@ body { overflow: auto; }
   border-color: #3a4b67;
   box-shadow: 0 8px 26px #070d18b0;
 }
-.offline-player-heading button { min-width: 44px; }
 .offline-equalizer { padding: 10px; margin: 10px 0; border: 1px solid #303a50; border-radius: 12px; background: #131d2d; }
 .offline-eq-toggle, .offline-eq-presets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .offline-eq-toggle { justify-content: space-between; min-height: 44px; }
@@ -184,7 +185,6 @@ body { overflow: auto; }
   color: #a7c7ff;
 }
 .offline-waveform-status { display: block; min-height: 18px; color: #b6c4df; text-align: center; }
-.offline-seek-wave input { touch-action: none; }
 .offline-change-cover { min-height: 44px; margin-top: 6px; padding: 6px 9px; }
 .offline-player-options select, .offline-playlist select, .offline-playlist-manager select {
   border: 1px solid #354970;
@@ -212,7 +212,10 @@ body { overflow: auto; }
 .offline-player-shortcuts { display: flex; justify-content: space-around; gap: 8px; border-top: 1px solid #25334b; }
 .offline-player-shortcuts button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px; font-size: 13px; }
 .offline-player-shortcuts button svg { flex: 0 0 auto; }
-.offline-mini-progress { display: grid; align-items: center; width: 100%; min-height: 24px; padding: 2px 6px; background: transparent; }
+.offline-mini-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 8px; background: #192437; touch-action: manipulation; }
+.offline-mini-progress > * { pointer-events: none; }
+.offline-shuffle-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 6px 0; }
+.offline-shuffle-options button { min-height: 44px; padding: 4px 8px; }
 .offline-mini-progress progress { display: block; width: 100%; height: 4px; appearance: none; -webkit-appearance: none; }
 .offline-mini-progress progress::-webkit-progress-bar { background: #30425d; border-radius: 3px; }
 .offline-mini-progress progress::-webkit-progress-value { background: #a7c7ff; border-radius: 3px; }
