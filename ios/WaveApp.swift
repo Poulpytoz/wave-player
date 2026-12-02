@@ -60,6 +60,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var openPlayerOnNextSnapshot = false
     private var importing = false
     private var rescanning = false
+    private var restoringBackup = false
+    private var backupStatus: String?
     private var waveformBatch: WaveformBatch?
     private var pendingWaveformIds: Set<String> = []
     private var pendingAudio: [URL] = []
@@ -236,7 +238,9 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "equalizer":
             if let enabled = data["enabled"] as? Bool, let preamp = data["preamp"] as? Double,
                let gains = data["gains"] as? [Double] {
-                player.setEqualizer(enabled: enabled, preamp: Float(preamp), gains: gains.map { Float($0) })
+                player.setEqualizer(enabled: enabled, preamp: Float(preamp), gains: gains.map { Float($0) },
+                    toneEnabled: data["toneEnabled"] as? Bool, bass: (data["bass"] as? Double).map { Float($0) },
+                    treble: (data["treble"] as? Double).map { Float($0) }, limiter: data["limiter"] as? Bool)
             }
         default: break
         }
@@ -411,7 +415,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func importPreferences() {
-        guard !importing, presentedViewController == nil else { return }
+        guard !importing, !restoringBackup, presentedViewController == nil else { return }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: false)
         preferencesPicker = picker
         picker.delegate = self
@@ -444,35 +448,52 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func readPreferences(_ url: URL) {
+        guard !restoringBackup else { return }
+        restoringBackup = true
+        backupStatus = "Lecture de la sauvegarde…"
+        sendState()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             var backup: PreferencesBackup?
             var libraryBackup: LibraryBackup?
             var error: NSError?
+            var readFailure: String?
             NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { file in
-                guard let values = try? file.resourceValues(forKeys: [.fileSizeKey]),
-                      let size = values.fileSize, size <= 20_000_000,
-                      let data = try? Data(contentsOf: file) else { return }
-                backup = try? JSONDecoder().decode(PreferencesBackup.self, from: data)
-                if backup == nil { libraryBackup = try? JSONDecoder().decode(LibraryBackup.self, from: data) }
+                do {
+                    if let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 20_000_000 {
+                        readFailure = "Le fichier dépasse la limite de restauration de 20 Mo."
+                        return
+                    }
+                    let data = try Data(contentsOf: file)
+                    backup = try? JSONDecoder().decode(PreferencesBackup.self, from: data)
+                    if backup == nil { libraryBackup = try? JSONDecoder().decode(LibraryBackup.self, from: data) }
+                } catch {
+                    readFailure = "Impossible de lire la sauvegarde dans Fichiers."
+                }
             }
             let settings = error == nil && backup?.version == 1 ? backup?.settings : nil
             let equalizer = backup?.equalizer
             let library = error == nil && libraryBackup?.version == 1 ? libraryBackup : nil
+            let failure = error == nil ? readFailure : "Impossible d’accéder à la sauvegarde dans Fichiers."
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.restoringBackup = false
                 if let library {
                     self.player.restoreLibraryBackup(library)
+                    self.backupStatus = self.player.message
+                    self.sendState()
                     return
                 }
                 if let settings {
                     self.player.applyPreferences(settings)
                     if let equalizer {
-                        self.player.setEqualizer(enabled: equalizer.enabled, preamp: equalizer.preamp, gains: equalizer.gains)
+                        self.player.setEqualizer(enabled: equalizer.enabled, preamp: equalizer.preamp, gains: equalizer.gains,
+                            toneEnabled: equalizer.toneEnabled, bass: equalizer.bass, treble: equalizer.treble, limiter: equalizer.limiter)
                     }
                 }
-                self.showPreferencesNotice(settings != nil ? "Réglages importés." : "Fichier de sauvegarde Wave Player invalide.")
+                self.backupStatus = settings != nil ? "Réglages importés." : (failure ?? "Fichier de sauvegarde Wave Player invalide ou incompatible.")
+                self.sendState()
             }
         }
     }
@@ -529,6 +550,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let state = player.state
         let snapshot = Snapshot(tracks: state.tracks, favorites: state.favorites, playlists: state.playlists,
             openPlayer: openPlayerOnNextSnapshot, rescanning: rescanning, waveformBatch: waveformBatch,
+            restoringBackup: restoringBackup, backupStatus: backupStatus,
             favoriteDates: state.favoriteDates ?? [:],
             bookmarks: state.queue.indices.contains(state.index) ? state.bookmarks?[state.queue[state.index]] ?? [] : [],
             segmentLoop: player.segmentLoop,
@@ -564,6 +586,8 @@ private struct Snapshot: Encodable {
     let openPlayer: Bool
     let rescanning: Bool
     let waveformBatch: WaveformBatch?
+    let restoringBackup: Bool
+    let backupStatus: String?
     let favoriteDates: [String: String]
     let bookmarks: [LocalBookmark]
     let segmentLoop: LocalLoop?

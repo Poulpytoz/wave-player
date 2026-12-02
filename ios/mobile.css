@@ -49,8 +49,9 @@ body { overflow: auto; }
 .offline-player-backdrop { position: absolute; z-index: -1; inset: 0 0 auto; height: 65%; overflow: hidden; pointer-events: none; }
 .offline-player-backdrop img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(40px); opacity: .35; transform: scale(1.2); }
 .offline-player-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, #10152155, #101521); }
-.offline-swipe-surface { position: relative; display: grid; min-height: 132px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.offline-swipe-surface { position: relative; display: grid; min-height: 132px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 .offline-player-cover { display: block; width: min(76vw, 32dvh, 360px); aspect-ratio: 1; object-fit: contain; margin: 8px auto 10px; border-radius: 16px; pointer-events: none; }
+.offline-cover-flight:is(.offline-player-cover, .offline-cover-empty) { position: fixed; z-index: 25; margin: 0; transform-origin: top left; pointer-events: none; }
 .offline-player-title { display: grid; min-width: 0; gap: 3px; padding: 5px 0 8px; }
 .offline-player-title strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(18px, 5vw, 25px); line-height: 1.15; height: 2.3em; overflow-wrap: anywhere; }
 .offline-player-title small { color: #b7c4d9; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -117,7 +118,7 @@ body { overflow: auto; }
   padding: 12px clamp(12px, 4vw, 24px) 24px;
   background: linear-gradient(160deg, #182338 0, #101521 230px, #0d121c 100%);
 }
-.offline-wave-has-player { padding-bottom: 175px; }
+.offline-wave-has-player { padding-bottom: 195px; }
 .offline-wave .library {
   flex: 1 0 auto;
   padding: 10px 0 0;
@@ -172,6 +173,13 @@ body { overflow: auto; }
 .offline-eq-grid label { display: grid; grid-template-columns: 52px minmax(0, 1fr) 44px; align-items: center; gap: 8px; min-height: 42px; }
 .offline-eq-grid input { width: 100%; }
 .offline-eq-grid output { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.offline-equalizer-page .offline-eq-grid { display: flex; overflow-x: auto; gap: 7px; padding: 8px 0; scroll-snap-type: x proximity; }
+.offline-equalizer-page .offline-eq-grid label { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: flex-start; text-align: center; scroll-snap-align: start; font-size: 12px; }
+.offline-equalizer-page .offline-eq-grid input { width: 34px; height: clamp(120px, 30dvh, 250px); writing-mode: vertical-lr; direction: rtl; accent-color: #82adff; }
+.offline-eq-curve { display: block; width: 100%; height: 58px; color: #b6c4df; background: #192437; border-radius: 9px; }
+.offline-eq-tone { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.offline-eq-tone label { display: grid; gap: 3px; }
+.offline-eq-tone input { width: 100%; min-width: 0; accent-color: #82adff; }
 .offline-equalizer button { min-height: 44px; padding: 6px 9px; }
 .offline-cover-empty {
   display: grid;
@@ -212,11 +220,16 @@ body { overflow: auto; }
 .offline-player-shortcuts { display: flex; justify-content: space-around; gap: 8px; border-top: 1px solid #25334b; }
 .offline-player-shortcuts button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px; font-size: 13px; }
 .offline-player-shortcuts button svg { flex: 0 0 auto; }
-.offline-mini-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 8px; background: #192437; touch-action: manipulation; }
+.offline-mini-progress { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; width: 100%; padding: 8px; border-radius: 9px; background: #192437; text-align: left; touch-action: manipulation; }
 .offline-mini-progress > * { pointer-events: none; }
+.offline-mini-cover { display: grid; place-items: center; height: 38px; border-radius: 6px; overflow: hidden; background: #243659; color: #b7d1ff; }
+.offline-mini-cover img { width: 100%; height: 100%; object-fit: cover; }
+.offline-mini-details { min-width: 0; }
+.offline-mini-details strong, .offline-mini-details small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offline-mini-details small { color: #b6c4df; }
 .offline-shuffle-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 6px 0; }
 .offline-shuffle-options button { min-height: 44px; padding: 4px 8px; }
-.offline-mini-progress progress { display: block; width: 100%; height: 4px; appearance: none; -webkit-appearance: none; }
+.offline-mini-progress progress { display: block; grid-column: 1 / -1; width: 100%; height: 5px; appearance: none; -webkit-appearance: none; }
 .offline-mini-progress progress::-webkit-progress-bar { background: #30425d; border-radius: 3px; }
 .offline-mini-progress progress::-webkit-progress-value { background: #a7c7ff; border-radius: 3px; }
 .offline-mini-transport { display: flex; align-items: center; justify-content: center; gap: 16px; }
@@ -224,6 +237,18 @@ body { overflow: auto; }
 .offline-header .offline-folder-nav { flex-wrap: nowrap; }
 .offline-search-page { position: fixed; inset: 0; z-index: 15; overflow-y: auto; overscroll-behavior: contain; background: #101521; padding: 12px 14px; }
 .offline-search-page .offline-header { justify-content: flex-start; margin-bottom: 8px; }
+.offline-collection-menu { list-style: none; margin: 0; padding: 0; }
+.offline-collection-menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 4px; text-align: left; border-bottom: 1px solid #25334b; }
+.offline-collection-menu small { margin-left: auto; color: #b6c4df; }
+.offline-collection-icon { display: grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 12px; background: #243659; color: #b7d1ff; }
+.offline-settings-page .offline-settings-header { position: sticky; top: 0; z-index: 1; background: #101521; }
+.offline-settings-header h1 { flex: 1; }
+.offline-settings-menu button { min-height: 72px; }
+.offline-settings-menu-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.offline-settings-menu-copy strong { font-weight: 600; }
+.offline-settings-menu-copy small { margin: 0; line-height: 1.3; }
+.offline-settings-chevron { flex: none; color: #9eafca; }
+.offline-settings-search { width: 100%; padding: 8px; margin-bottom: 8px; }
 .offline-search-page .offline-search-scopes { margin-top: 8px; }
 .offline-progress-time { display: flex; align-items: center; gap: 7px; }
 .offline-progress-end { justify-content: flex-end; }
@@ -234,15 +259,15 @@ body { overflow: auto; }
 .offline-playlist-selection form { flex-wrap: wrap; margin-top: 6px; }
 .offline-playlist-selection input { min-width: 90px; }
 .offline-equalizer-settings { padding: 6px 0; }
-.offline-track-enter { animation: offline-track-in 340ms cubic-bezier(.2,.7,.25,1) both; }
-.offline-track-exit { position: absolute; inset: 0; pointer-events: none; animation: offline-track-out 340ms cubic-bezier(.2,.7,.25,1) both; }
+.offline-track-enter { min-width: 0; animation: offline-track-in 340ms cubic-bezier(.22,.7,.22,1) both; }
+.offline-track-exit { position: absolute; inset: 0; pointer-events: none; animation: offline-track-out 340ms cubic-bezier(.22,.7,.22,1) both; }
 .offline-track-backdrop-in { animation: offline-backdrop-in 340ms ease-out both; }
 .offline-track-backdrop-out { animation: offline-backdrop-out 340ms ease-out both; }
-.offline-track-next { --offline-track-offset: -16px; }
-.offline-track-previous { --offline-track-offset: 16px; }
+.offline-track-slide-left { --offline-track-offset: 100%; }
+.offline-track-slide-right { --offline-track-offset: -100%; }
 @keyframes offline-player-in { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes offline-track-in { from { opacity: 0; transform: translateX(var(--offline-track-offset)); } to { opacity: 1; transform: translateX(0); } }
-@keyframes offline-track-out { to { opacity: 0; transform: translateX(calc(-1 * var(--offline-track-offset))); } }
+@keyframes offline-track-in { from { transform: translateX(var(--offline-track-offset)); } to { transform: translateX(0); } }
+@keyframes offline-track-out { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--offline-track-offset))); } }
 @keyframes offline-backdrop-in { from { opacity: 0; } }
 @keyframes offline-backdrop-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

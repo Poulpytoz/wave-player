@@ -256,9 +256,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         var matches: [String: String] = [:]
         var next = state
         let byPath = Dictionary(grouping: state.tracks, by: \.relPath)
+        let byFilename = Dictionary(grouping: state.tracks) { ($0.relPath as NSString).lastPathComponent }
         let byId = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in backup.entries {
-            let candidates = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
+            let exact = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
+            let filename = (entry.path as NSString).lastPathComponent
+            let candidates = exact.isEmpty ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
             guard let track = byId[entry.id] ?? (candidates.count == 1 ? candidates.first : nil) else { continue }
             matches[entry.id] = track.id
             if entry.favorite {
@@ -304,12 +307,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                     trackIds: ids, createdAt: playlist.createdAt, updatedAt: playlist.updatedAt))
             }
         }
-        if matches.isEmpty { message = "Aucun morceau correspondant. Importe les fichiers audio avant de restaurer la sauvegarde."; changed?(); return }
+        if matches.isEmpty && !backup.entries.isEmpty {
+            message = state.tracks.isEmpty
+                ? "Aucun fichier audio dans Wave Player. Importe les morceaux d’origine, puis relance la restauration."
+                : "Aucun morceau de la sauvegarde ne correspond aux fichiers importés. Vérifie que tu as importé les fichiers d’origine."
+            changed?()
+            return
+        }
         next.position = position
         do {
             try library.save(next)
             state = next
-            message = "Sauvegarde restaurée pour \(matches.count) morceau(x)."
+            let missing = backup.entries.count - matches.count
+            message = "Sauvegarde appliquée à \(matches.count) titre(s) sur \(backup.entries.count)."
+            if missing > 0 { message += " \(missing) titre(s) introuvable(s)." }
         } catch { message = "Impossible d’enregistrer la restauration." }
         publish()
     }
@@ -587,10 +598,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         publish()
     }
 
-    func setEqualizer(enabled: Bool, preamp: Float, gains: [Float]) {
-        guard gains.count == LocalEqualizer.frequencies.count, preamp.isFinite, gains.allSatisfy({ $0.isFinite }) else { return }
+    func setEqualizer(enabled: Bool, preamp: Float, gains: [Float], toneEnabled: Bool? = nil,
+                      bass: Float? = nil, treble: Float? = nil, limiter: Bool? = nil) {
+        guard gains.count == LocalEqualizer.frequencies.count, preamp.isFinite, gains.allSatisfy({ $0.isFinite }),
+              (bass ?? 0).isFinite, (treble ?? 0).isFinite else { return }
         let settings = LocalEqualizer(enabled: enabled, preamp: max(-18, min(6, preamp)),
-            gains: gains.map { max(-12, min(12, $0)) })
+            gains: gains.map { max(-12, min(12, $0)) }, toneEnabled: toneEnabled,
+            bass: bass.map { max(-12, min(12, $0)) }, treble: treble.map { max(-12, min(12, $0)) },
+            limiter: limiter)
         let previous = equalizer
         state.equalizer = settings
         if previous.enabled != enabled {

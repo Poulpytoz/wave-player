@@ -35,6 +35,8 @@ interface Props {
   coverSource?: (url: string) => string;
   views?: readonly LibraryView[];
   showSearch?: boolean;
+  showFilters?: boolean;
+  showEmptyState?: boolean;
   preserveTrackOrder?: boolean;
   allowReverseOrder?: boolean;
   onAddSelection?: (ids: string[]) => void;
@@ -102,6 +104,8 @@ export const Library = memo(function Library({
   onAddToQueue,
   coverSource = withAuthUrl,
   showSearch = true,
+  showFilters = true,
+  showEmptyState = true,
   preserveTrackOrder = false,
   allowReverseOrder = false,
   onAddSelection,
@@ -283,7 +287,7 @@ export const Library = memo(function Library({
         ))}
       </div>}
 
-      <div className={active === 'tracks' ? 'library-filters titles-filters' : 'library-filters'}>
+      {showFilters && <div className={active === 'tracks' ? 'library-filters titles-filters' : 'library-filters'}>
         <label>
           <span>Dossier</span>
           <select value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
@@ -306,7 +310,7 @@ export const Library = memo(function Library({
             {Object.entries(SORT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>}
-      </div>
+      </div>}
 
       {openCollection && (
         <div className="section-heading">
@@ -458,7 +462,7 @@ export const Library = memo(function Library({
         </div>
       )}
 
-      {active !== 'playlists' && active !== 'smart' && !visibleTracks.length && !(active === 'artists' && visibleArtists.length) && !(active === 'albums' && visibleAlbums.length) && (
+      {showEmptyState && active !== 'playlists' && active !== 'smart' && !visibleTracks.length && !(active === 'artists' && visibleArtists.length) && !(active === 'albums' && visibleAlbums.length) && (
         <div className="empty-state">
           <FolderTree size={18} />
           <span>Aucun resultat avec ces filtres.</span>

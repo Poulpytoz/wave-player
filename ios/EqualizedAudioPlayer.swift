@@ -1,17 +1,25 @@
 import AVFoundation
+import AudioToolbox
 
 struct LocalEqualizer: Codable {
     static let frequencies: [Float] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
     var enabled = false
     var preamp: Float = 0
     var gains = Array(repeating: Float(0), count: LocalEqualizer.frequencies.count)
+    var toneEnabled: Bool?
+    var bass: Float?
+    var treble: Float?
+    var limiter: Bool?
 }
 
 final class EqualizedAudioPlayer {
     private let file: AVAudioFile
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
-    private let equalizer = AVAudioUnitEQ(numberOfBands: LocalEqualizer.frequencies.count)
+    private let equalizer = AVAudioUnitEQ(numberOfBands: LocalEqualizer.frequencies.count + 2)
+    private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     private var startFrame: AVAudioFramePosition = 0
     private var generation = UUID()
     var finished: (() -> Void)?
@@ -32,21 +40,35 @@ final class EqualizedAudioPlayer {
         }
         engine.attach(node)
         engine.attach(equalizer)
+        engine.attach(limiter)
         engine.connect(node, to: equalizer, format: format)
-        engine.connect(equalizer, to: engine.mainMixerNode, format: format)
-        for (index, band) in equalizer.bands.enumerated() {
-            let frequency = LocalEqualizer.frequencies[index]
+        engine.connect(equalizer, to: limiter, format: format)
+        engine.connect(limiter, to: engine.mainMixerNode, format: format)
+        for (band, frequency) in zip(equalizer.bands, LocalEqualizer.frequencies) {
             band.filterType = .parametric
             band.frequency = min(frequency, Float(format.sampleRate * 0.45))
             band.bandwidth = 1
             band.bypass = Double(frequency) >= format.sampleRate * 0.45
         }
+        let bass = equalizer.bands[LocalEqualizer.frequencies.count]
+        bass.filterType = .lowShelf
+        bass.frequency = min(150, Float(format.sampleRate * 0.4))
+        let treble = equalizer.bands[LocalEqualizer.frequencies.count + 1]
+        treble.filterType = .highShelf
+        treble.frequency = min(5000, Float(format.sampleRate * 0.4))
         configure(settings)
     }
 
     func configure(_ settings: LocalEqualizer) {
         equalizer.globalGain = settings.preamp
         for (band, gain) in zip(equalizer.bands, settings.gains) { band.gain = gain }
+        let bass = equalizer.bands[LocalEqualizer.frequencies.count]
+        let treble = equalizer.bands[LocalEqualizer.frequencies.count + 1]
+        bass.gain = settings.bass ?? 0
+        treble.gain = settings.treble ?? 0
+        bass.bypass = settings.toneEnabled != true
+        treble.bypass = settings.toneEnabled != true
+        limiter.bypass = settings.limiter != true
     }
 
     func setVolume(_ volume: Float) { engine.mainMixerNode.outputVolume = volume }
