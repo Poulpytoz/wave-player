@@ -204,7 +204,7 @@ struct LocalLibrary {
     }
 
     var backupExcluded: Bool {
-        (try? root.resourceValues(forKeys: [.isExcludedFromBackup]).isExcludedFromBackup) ?? false
+        (try? root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }
 
     func setBackupExcluded(_ excluded: Bool) throws {
@@ -212,7 +212,7 @@ struct LocalLibrary {
     }
 
     var waveMP3BackupExcluded: Bool {
-        (try? waveMP3.resourceValues(forKeys: [.isExcludedFromBackup]).isExcludedFromBackup) ?? false
+        (try? waveMP3.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }
 
     func ensureWaveMP3Directory() throws {
