@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ArrowDown, ArrowUp, AudioLines, ChevronUp, Compass, Download, Folder, GripVertical, Heart, History, ListMusic, Pause, Play, Plus, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, X } from 'lucide-react';
@@ -187,6 +187,7 @@ function Wave() {
   const searchInput = useRef<HTMLInputElement>(null);
   const playerPanel = useRef<HTMLElement>(null);
   const closingAnimation = useRef<Animation | null>(null);
+  const gestureReturn = useRef<Animation | null>(null);
   const trackDirection = useRef<'next' | 'previous'>('next');
   const gesture = useRef<{
     id: number; x: number; y: number; scrollTop: number; scroll: HTMLElement | null;
@@ -210,6 +211,18 @@ function Wave() {
   const currentId = state?.queue[state.index];
   const tracksById = useMemo(() => new Map(state?.tracks.map(track => [track.id, track])), [state?.tracks]);
   const currentTrack = currentId ? tracksById.get(currentId) : undefined;
+  const [outgoingTrack, setOutgoingTrack] = useState<Track>();
+  const previousTrack = useRef<Track | undefined>(undefined);
+  useLayoutEffect(() => {
+    const previous = previousTrack.current;
+    previousTrack.current = expanded ? currentTrack : undefined;
+    setOutgoingTrack(previous && expanded && previous.id !== currentId ? previous : undefined);
+  }, [expanded, currentId]);
+  useEffect(() => {
+    if (!outgoingTrack) return;
+    const timer = window.setTimeout(() => setOutgoingTrack(undefined), 350);
+    return () => window.clearTimeout(timer);
+  }, [outgoingTrack, currentId]);
   const latestTrack = useRef(currentTrack);
   latestTrack.current = currentTrack;
   const allFolders = useMemo(() => {
@@ -436,11 +449,16 @@ function Wave() {
       close();
       return;
     }
-    const animation = panel.animate([{ opacity: 1, transform: 'translateY(0)' },
-      { opacity: 0, transform: 'translateY(36px)' }], { duration: 210, easing: 'ease-out', fill: 'forwards' });
+    const from = panel.style.translate || '0px 0px';
+    const opacity = panel.style.opacity || '1';
+    const animation = panel.animate([{ opacity, translate: from },
+      { opacity: 0, translate: `0 ${panel.clientHeight * 0.72}px` }],
+    { duration: 330, easing: 'cubic-bezier(.25,.55,.3,1)', fill: 'forwards' });
     closingAnimation.current = animation;
     void animation.finished.then(() => {
       flushSync(close);
+      panel.style.removeProperty('translate');
+      panel.style.removeProperty('opacity');
       animation.cancel();
       closingAnimation.current = null;
     }, () => { closingAnimation.current = null; });
@@ -474,7 +492,8 @@ function Wave() {
     }
   };
   const startGesture = (event: PointerEvent<HTMLDivElement>) => {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || closingAnimation.current) return;
+    gestureReturn.current?.cancel();
     const scroll = event.currentTarget.closest<HTMLElement>('.offline-player-scroll');
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll, scrollTop: scroll?.scrollTop ?? 0 };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -489,21 +508,25 @@ function Wave() {
       else if (Math.abs(y) > Math.abs(x) * 1.25) start.direction = y > 0 && start.scrollTop <= 2 ? 'dismiss' : 'scroll';
     }
     if (start.direction === 'scroll' && start.scroll) start.scroll.scrollTop = start.scrollTop - y;
-    if (start.direction === 'horizontal' || start.direction === 'dismiss') {
-      const offset = start.direction === 'horizontal'
-        ? `${Math.max(-24, Math.min(24, x / 4))}px 0`
-        : `0 ${Math.max(0, Math.min(36, y / 3))}px`;
-      event.currentTarget.style.translate = offset;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (start.direction === 'horizontal') {
+      event.currentTarget.style.translate = `${Math.max(-48, Math.min(48, x / 2))}px 0`;
+    } else if (start.direction === 'dismiss' && playerPanel.current) {
+      const panel = playerPanel.current;
+      const offset = Math.max(0, Math.min(panel.clientHeight * 0.65, y * 0.85));
+      panel.style.translate = `0 ${offset}px`;
+      panel.style.opacity = String(1 - 0.35 * offset / panel.clientHeight);
     }
   };
   const resetGesture = (event: PointerEvent<HTMLDivElement>) => {
     if (gesture.current?.id !== event.pointerId) return;
+    const target = gesture.current.direction === 'dismiss' ? playerPanel.current : event.currentTarget;
     gesture.current = null;
-    const surface = event.currentTarget;
-    const from = surface.style.translate;
-    surface.style.removeProperty('translate');
-    if (from && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      surface.animate([{ translate: from }, { translate: '0px 0px' }], { duration: 170, easing: 'ease-out' });
+    if (target?.style.translate) {
+      gestureReturn.current = target.animate([{ translate: target.style.translate, opacity: target.style.opacity || '1' },
+        { translate: '0px 0px', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.2,.8,.25,1)' });
+      target.style.removeProperty('translate');
+      target.style.removeProperty('opacity');
     }
   };
   const finishGesture = (event: PointerEvent<HTMLDivElement>) => {
@@ -511,11 +534,14 @@ function Wave() {
     if (!start || start.id !== event.pointerId) return;
     const x = event.clientX - start.x;
     const y = event.clientY - start.y;
-    resetGesture(event);
     if (start.direction !== 'horizontal' && start.direction !== 'scroll' &&
         start.scrollTop <= 2 && y >= 56 && y > Math.abs(x) * 1.25) {
+      gesture.current = null;
       dismissPlayer();
-    } else if (start.direction !== 'dismiss' && start.direction !== 'scroll' &&
+      return;
+    }
+    resetGesture(event);
+    if (start.direction !== 'dismiss' && start.direction !== 'scroll' &&
         Math.abs(x) >= 48 && Math.abs(x) > Math.abs(y) * 1.25) {
       if (x < 0) changeTrack('previous');
       else if (state.canAdvance) changeTrack('next');
@@ -853,21 +879,27 @@ function Wave() {
       )}
       {current && (
         <footer ref={playerPanel} className={expanded ? 'offline-player offline-player-expanded' : 'offline-player'}>
-          {expanded && current.coverUrl && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
-            <img src={current.coverUrl} alt="" draggable={false} />
+          {expanded && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
+            {outgoingTrack?.coverUrl && <img className="offline-track-backdrop-out" src={outgoingTrack.coverUrl} alt="" draggable={false} />}
+            {current.coverUrl && <img key={current.id} className={outgoingTrack ? 'offline-track-backdrop-in' : undefined}
+              src={current.coverUrl} alt="" draggable={false} />}
           </div>}
           {expanded && <button className="offline-dismiss-accessible" type="button" onClick={() => dismissPlayer()}>Réduire le lecteur</button>}
           <div className={expanded ? 'offline-player-scroll' : undefined}>
           {expanded && <div className="offline-swipe-surface" onPointerDown={startGesture} onPointerMove={moveGesture}
             onPointerUp={finishGesture} onPointerCancel={resetGesture} onLostPointerCapture={resetGesture}>
-            <div key={current.id} className={`offline-track-enter offline-track-${trackDirection.current}`}>
-            {current.coverUrl
-              ? <img className="offline-player-cover" alt="" draggable={false} src={current.coverUrl} />
+            {(outgoingTrack ? [outgoingTrack, current] : [current]).map(track => {
+              const outgoing = track.id !== current.id;
+              return <div key={`${track.id}-${outgoing}`} aria-hidden={outgoing || undefined}
+                className={`${outgoing ? 'offline-track-exit' : outgoingTrack ? 'offline-track-enter' : ''} offline-track-${trackDirection.current}`}>
+            {track.coverUrl
+              ? <img className="offline-player-cover" alt="" draggable={false} src={track.coverUrl} />
               : <div className="offline-cover-empty" aria-hidden="true"><AudioLines size={70} strokeWidth={1.2} /></div>}
             <div className="offline-player-title">
-              <strong>{current.title}</strong><small>{current.artist}</small>
+              <strong>{track.title}</strong><small>{track.artist}</small>
             </div>
-            </div>
+            </div>;
+            })}
           </div>}
           {!expanded && <button className="offline-current offline-mini-progress" aria-label="Ouvrir le lecteur"
             onClick={() => setExpanded(true)}>
