@@ -3,6 +3,7 @@ import AudioToolbox
 import CryptoKit
 import ImageIO
 import UIKit
+import ObjectiveC
 
 struct LocalTrack: Codable, Equatable {
     let id: String
@@ -42,14 +43,7 @@ final class AudioSourceAccess {
     deinit { scope?.stopAccessingSecurityScopedResource() }
 }
 
-private final class ReferencedAudioPlayer: AVAudioPlayer {
-    private let source: AudioSourceAccess
-
-    init(source: AudioSourceAccess) throws {
-        self.source = source
-        try super.init(contentsOf: source.url)
-    }
-}
+private var audioSourceAssociation: UInt8 = 0
 
 struct LocalPlaylist: Codable, Equatable {
     let id: String
@@ -266,7 +260,10 @@ struct LocalLibrary {
     }
 
     func makeAudioPlayer(_ track: LocalTrack) throws -> AVAudioPlayer {
-        try ReferencedAudioPlayer(source: audioSource(track))
+        let source = try audioSource(track)
+        let player = try AVAudioPlayer(contentsOf: source.url)
+        objc_setAssociatedObject(player, &audioSourceAssociation, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return player
     }
 
     func coverURL(_ id: String) -> URL {

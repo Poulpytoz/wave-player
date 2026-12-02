@@ -20,10 +20,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var replayGainCache: [String: LocalReplayGain] = [:]
     private(set) var segmentLoop: LocalLoop?
     private let audioPreparationQueue = DispatchQueue(label: "wave.audio-preparation", qos: .userInitiated)
+    private let selectionPreparationQueue = OperationQueue()
     private var audioPreparation: (id: String, token: UUID)?
     private var preparedAudio: AVAudioPlayer?
     private var preparedArtwork: (id: String, image: UIImage)?
     private var selectedPreparation: PreparedSelection?
+    private var selectionPreparation: BlockOperation?
     private var equalizedAudio: EqualizedAudioPlayer?
     private var resumeAfterInterruption = false
     private var disconnectedHeadphones: Set<String> = []
@@ -530,13 +532,26 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard let track = state.tracks.first(where: { $0.id == id }) else { completion(nil); return }
         let library = self.library
         let settings = equalizer
-        DispatchQueue.global(qos: .userInitiated).async {
+        selectionPreparation?.cancel()
+        selectionPreparationQueue.maxConcurrentOperationCount = 1
+        selectionPreparationQueue.qualityOfService = .userInitiated
+        let operation = BlockOperation()
+        selectionPreparation = operation
+        operation.addExecutionBlock { [weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            autoreleasepool {
             let equalized = settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil
+            guard !operation.isCancelled else { return }
             let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
             let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
             let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: image) : nil
-            DispatchQueue.main.async { completion(selection) }
+            DispatchQueue.main.async {
+                guard !operation.isCancelled else { return }
+                completion(selection)
+            }
+            }
         }
+        selectionPreparationQueue.addOperation(operation)
     }
 
     func reportUnavailableTrack(_ id: String) {
@@ -1011,6 +1026,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         preparedAudio = nil
         let library = self.library
         audioPreparationQueue.async { [weak self] in
+            autoreleasepool {
             let player = try? library.makeAudioPlayer(track)
             let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
             DispatchQueue.main.async { [weak self] in
@@ -1018,6 +1034,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                       self.upcomingTrackId == id, let player else { return }
                 if let image { self.preparedArtwork = (id, image) }
                 if player.prepareToPlay() { self.preparedAudio = player }
+            }
             }
         }
     }

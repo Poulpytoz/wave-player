@@ -213,6 +213,7 @@ function Wave() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [settingsSearch, setSettingsSearch] = useState<string | null>(null);
   const settingsSwipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
+  const suppressSettingsClick = useRef(false);
   const [equalizerOpen, setEqualizerOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [folderOptionsOpen, setFolderOptionsOpen] = useState(false);
@@ -825,9 +826,25 @@ function Wave() {
       </section>}
       {settingsOpen && <section key={settingsSection ?? 'settings'} className="offline-search-page offline-settings-page"
         aria-label="Réglages de Wave Player"
+        onClickCapture={event => {
+          if (!suppressSettingsClick.current) return;
+          suppressSettingsClick.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
         onPointerDown={event => {
+          suppressSettingsClick.current = false;
           if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('input, select, textarea, .offline-eq-grid')) return;
           settingsSwipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+        }}
+        onPointerMove={event => {
+          const start = settingsSwipe.current;
+          if (!start || start.pointer !== event.pointerId) return;
+          const distance = start.x - event.clientX;
+          if (distance < 48 || distance < Math.abs(event.clientY - start.y) * 1.5) return;
+          settingsSwipe.current = null;
+          suppressSettingsClick.current = true;
+          goBackSettings();
         }}
         onPointerCancel={() => { settingsSwipe.current = null; }}
         onPointerUp={event => {
