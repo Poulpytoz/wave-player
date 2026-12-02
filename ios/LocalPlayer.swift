@@ -2,6 +2,13 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
+struct PreparedSelection {
+    let id: String
+    let audio: AVAudioPlayer?
+    let equalized: EqualizedAudioPlayer?
+    let image: UIImage?
+}
+
 final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     let library: LocalLibrary
     private(set) var state: LocalIndex
@@ -15,6 +22,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private let audioPreparationQueue = DispatchQueue(label: "wave.audio-preparation", qos: .userInitiated)
     private var audioPreparation: (id: String, token: UUID)?
     private var preparedAudio: AVAudioPlayer?
+    private var preparedArtwork: (id: String, image: UIImage)?
+    private var selectedPreparation: PreparedSelection?
     private var equalizedAudio: EqualizedAudioPlayer?
     private var resumeAfterInterruption = false
     private var disconnectedHeadphones: Set<String> = []
@@ -34,6 +43,19 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     var canAdvance: Bool { upcomingIndex != nil }
     var upcomingTrackId: String? {
         upcomingIndex.map { state.queue[$0] }
+    }
+    var previousTrackId: String? {
+        state.index > 0 && state.queue.indices.contains(state.index) ? state.queue[state.index - 1] : nil
+    }
+
+    func hasPreparedAudio(for id: String) -> Bool {
+        !equalizer.enabled && audioPreparation?.id == id && preparedAudio != nil && preparedAudio !== scheduledAudio?.player
+    }
+
+    func skipTrack(previous: Bool, prepared: PreparedSelection) {
+        selectedPreparation = prepared
+        defer { selectedPreparation = nil }
+        if previous { self.previous() } else { next() }
     }
     private var upcomingIndex: Int? {
         if state.queue.indices.contains(state.index + 1) { return state.index + 1 }
@@ -93,7 +115,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String],
-                    recoveredDigests: [String: String], folders: [ImportedFolder]) {
+                    recoveredDigests: [String: String], folders: [ImportedFolder], previouslySaved: Int = 0) {
         let original = state
         if !recoveredDigests.isEmpty {
             for index in state.tracks.indices {
@@ -103,15 +125,18 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.tracks += tracks
         if !folders.isEmpty {
             var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-            for folder in folders where folder.bookmark != nil || saved[folder.path] == nil { saved[folder.path] = folder }
+            for folder in folders { saved[folder.path] = folder }
             state.importedFolders = saved.values.sorted { $0.path < $1.path }
         }
         state.position = position
         do {
             try library.save(state)
-            message = "\(tracks.count) morceau(x) importé(s)."
+            message = "\(previouslySaved + tracks.count) morceau(x) importé(s)."
             if duplicates > 0 { message += " \(duplicates) doublon(s) ignoré(s)." }
-            if !failures.isEmpty { message += " Échec pour \(failures.count) fichier(s) : " + failures.joined(separator: " · ") }
+            if !failures.isEmpty {
+                message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
+                if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
+            }
         } catch {
             state = original
             tracks.forEach { library.discard($0) }
@@ -271,7 +296,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         for entry in backup.entries {
             let exact = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
             let filename = (entry.path as NSString).lastPathComponent
-            let candidates = exact.isEmpty ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
+            let candidates = exact.isEmpty && entry.path == filename
+                ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
             let compatible = candidates.filter { candidate in
                 entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest
             }
@@ -323,10 +349,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             guard !ids.isEmpty || playlist.trackIds.isEmpty else { continue }
             if let existing = next.playlists.firstIndex(where: { $0.id == playlist.id }) {
                 let previous = next.playlists[existing]
-                var seen = Set(previous.trackIds)
-                let added = ids.filter { seen.insert($0).inserted }
+                let restored = Set(ids)
+                let extras = previous.trackIds.filter { !restored.contains($0) }
                 next.playlists[existing] = LocalPlaylist(id: previous.id, name: previous.name,
-                    trackIds: previous.trackIds + added, createdAt: previous.createdAt,
+                    trackIds: ids + extras, createdAt: previous.createdAt,
                     updatedAt: max(previous.updatedAt, playlist.updatedAt))
             } else {
                 next.playlists.append(LocalPlaylist(id: playlist.id, name: String(playlist.name.prefix(100)),
@@ -470,16 +496,21 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func playbackVolume(for track: LocalTrack) -> Float {
         guard let mode = preferences.replayGainMode, mode != "off" else { return 1 }
-        let gain = track.replayGain ?? replayGainCache[track.id] ?? LocalReplayGain(url: library.audioURL(track))
+        let gain = track.replayGain ?? replayGainCache[track.id] ?? (try? library.audioSource(track)).flatMap { source in
+            withExtendedLifetime(source) { LocalReplayGain(url: source.url) }
+        }
         replayGainCache[track.id] = gain
         return Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
     }
 
     @discardableResult
-    func play(_ id: String, in queue: [String], preserveOrder: Bool = false) -> Bool {
+    func play(_ id: String, in queue: [String], preserveOrder: Bool = false, prepared: PreparedSelection? = nil) -> Bool {
         let known = Set(state.tracks.map(\.id))
         guard known.contains(id) else { return false }
+        selectedPreparation = prepared
+        defer { selectedPreparation = nil }
         rememberLongTrackPosition()
+        let previousState = state
         state.queue = queue.filter { known.contains($0) }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
         if preserveOrder { state.shuffle = false }
@@ -490,7 +521,28 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         } else {
             state.unshuffledQueue = nil
         }
-        return jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0, rememberCurrent: false)
+        return jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0,
+                    rememberCurrent: false, rollbackState: previousState)
+    }
+
+    func prepareSelection(_ id: String, completion: @escaping (PreparedSelection?) -> Void) {
+        guard let track = state.tracks.first(where: { $0.id == id }) else { completion(nil); return }
+        let library = self.library
+        let settings = equalizer
+        DispatchQueue.global(qos: .userInitiated).async {
+            let equalized = settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil
+            let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
+            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
+            let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: image) : nil
+            DispatchQueue.main.async { completion(selection) }
+        }
+    }
+
+    func reportUnavailableTrack(_ id: String) {
+        guard let track = state.tracks.first(where: { $0.id == id }) else { return }
+        message = "Lecture impossible pour « \(track.title) »."
+        if track.referencedAudio == true { message += " Vérifie que le fichier d’origine est accessible dans Fichiers." }
+        publish()
     }
 
     func applyScannedTags(_ scanned: [LocalTrack], original: [LocalTrack]) {
@@ -617,6 +669,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard let index = state.tracks.firstIndex(where: { $0.id == id }) else { return }
         try jpeg.write(to: library.coverURL(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         state.tracks[index].coverUrl = "/cover/" + id + "?v=" + UUID().uuidString
+        if preparedArtwork?.id == id { preparedArtwork = nil }
         if current?.id == id, let image = UIImage(data: jpeg) {
             artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
@@ -706,26 +759,44 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     @discardableResult
-    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true) -> Bool {
+    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true, rollbackState: LocalIndex? = nil) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
         if rememberCurrent { rememberLongTrackPosition() }
-        stopCrossfade()
-        cancelScheduledAudio()
+        let previousState = rollbackState ?? state
+        let previousAudio = audio
+        let previousEqualized = equalizedAudio
+        let previousLoop = segmentLoop
+        let previousArtwork = artwork
         segmentLoop = nil
-        audio?.stop()
         audio = nil
-        equalizedAudio?.stop(at: 0)
         equalizedAudio = nil
         artwork = nil
         state.index = index
         state.position = startAt
+        guard resume(commit: false) else {
+            state = previousState
+            audio = previousAudio
+            equalizedAudio = previousEqualized
+            segmentLoop = previousLoop
+            artwork = previousArtwork
+            if !playing { stopTimer() }
+            publish()
+            return false
+        }
+        stopCrossfade()
+        cancelScheduledAudio()
+        previousAudio?.stop()
+        previousEqualized?.stop(at: 0)
         countedCurrentPlay = false
         listenedSeconds = 0
-        return resume()
+        startTimer()
+        persist()
+        publish()
+        return true
     }
 
     @discardableResult
-    func resume() -> Bool {
+    func resume(commit: Bool = true) -> Bool {
         disconnectedHeadphones.removeAll()
         guard let track = current else { return false }
         do {
@@ -736,7 +807,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if equalizer.enabled, audio == nil {
                 do {
                     if equalizedAudio == nil {
-                        let player = try EqualizedAudioPlayer(url: library.audioURL(track), settings: equalizer)
+                        let player = try selectedPreparation?.equalized
+                            ?? EqualizedAudioPlayer(source: library.audioSource(track), settings: equalizer)
+                        player.configure(equalizer)
                         player.finished = { [weak self, weak player] in
                             guard let self, let player, self.equalizedAudio === player else { return }
                             self.finishTrack(success: true)
@@ -756,14 +829,15 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 }
             }
             if equalizedAudio == nil, audio == nil {
-                let prepared = audioPreparation?.id == track.id ? preparedAudio : nil
+                let prepared = selectedPreparation?.audio ??
+                    (audioPreparation?.id == track.id && preparedAudio !== scheduledAudio?.player ? preparedAudio : nil)
                 discardAudioPreparation()
-                let player = try prepared ?? AVAudioPlayer(contentsOf: library.audioURL(track))
+                let player = try prepared ?? library.makeAudioPlayer(track)
                 configureAudio(player)
                 if player.play() {
                     audio = player
                 } else if prepared != nil {
-                    let retry = try AVAudioPlayer(contentsOf: library.audioURL(track))
+                    let retry = try library.makeAudioPlayer(track)
                     configureAudio(retry)
                     guard retry.play() else { throw PlaybackError.cannotPlay }
                     audio = retry
@@ -777,16 +851,21 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if artwork == nil { artwork = loadArtwork(track) }
             resumeAfterInterruption = false
             message = fallback || (equalizer.enabled && equalizedAudio == nil) ? "Égaliseur indisponible pour ce fichier." : ""
-            startTimer()
-            persist()
-            publish()
+            if commit {
+                startTimer()
+                persist()
+                publish()
+            }
             return true
         } catch {
             discardAudioPreparation()
-            stopTimer()
             message = "Lecture impossible pour « \(track.title) »."
-            persist()
-            publish()
+            if track.referencedAudio == true { message += " Vérifie que le fichier d’origine est accessible dans Fichiers." }
+            if commit {
+                stopTimer()
+                persist()
+                publish()
+            }
             return false
         }
     }
@@ -798,7 +877,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     private func loadArtwork(_ track: LocalTrack) -> MPMediaItemArtwork? {
-        guard track.coverUrl != nil, let image = UIImage(contentsOfFile: library.coverURL(track.id).path) else { return nil }
+        let warmed = preparedArtwork?.id == track.id ? preparedArtwork?.image : nil
+        let selected = selectedPreparation?.id == track.id ? selectedPreparation?.image : nil
+        guard track.coverUrl != nil, let image = selected ?? warmed ?? UIImage(contentsOfFile: library.coverURL(track.id).path) else { return nil }
         return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 
@@ -823,8 +904,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
               let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return jump(to: index, startAt: start) }
         stopCrossfade()
         cancelScheduledAudio()
-        let prepared = audioPreparation?.id == track.id ? preparedAudio : nil
-        guard let incoming = prepared ?? (try? AVAudioPlayer(contentsOf: library.audioURL(track))) else { return jump(to: index, startAt: start) }
+        let prepared = selectedPreparation?.audio ?? (audioPreparation?.id == track.id ? preparedAudio : nil)
+        guard let incoming = prepared ?? (try? library.makeAudioPlayer(track)) else { return jump(to: index, startAt: start) }
         let duration = min(0.35, outgoing.duration - outgoing.currentTime, (incoming.duration - start) / 2)
         guard duration > 0.05, crossfade(from: outgoing, to: incoming, track: track, index: index, duration: duration, startAt: start)
             else { return jump(to: index, startAt: start) }
@@ -927,12 +1008,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let token = UUID()
         audioPreparation = (id, token)
         preparedAudio = nil
-        let url = library.audioURL(track)
+        let library = self.library
         audioPreparationQueue.async { [weak self] in
-            let player = try? AVAudioPlayer(contentsOf: url)
+            let player = try? library.makeAudioPlayer(track)
+            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.audioPreparation?.token == token, self.playing,
                       self.upcomingTrackId == id, let player else { return }
+                if let image { self.preparedArtwork = (id, image) }
                 if player.prepareToPlay() { self.preparedAudio = player }
             }
         }

@@ -13,6 +13,7 @@ struct LocalEqualizer: Codable {
 }
 
 final class EqualizedAudioPlayer {
+    private let source: AudioSourceAccess
     private let file: AVAudioFile
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
@@ -31,8 +32,9 @@ final class EqualizedAudioPlayer {
         return min(duration, Double(startFrame + max(0, frame)) / file.processingFormat.sampleRate)
     }
 
-    init(url: URL, settings: LocalEqualizer) throws {
-        file = try AVAudioFile(forReading: url)
+    init(source: AudioSourceAccess, settings: LocalEqualizer) throws {
+        self.source = source
+        file = try AVAudioFile(forReading: source.url)
         let format = file.processingFormat
         guard format.sampleRate > 0, (1...2).contains(format.channelCount),
               file.length > 0, file.length <= Int64(UInt32.max) else {

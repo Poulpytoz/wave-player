@@ -1,9 +1,10 @@
 import AVFoundation
+import AudioToolbox
 import CryptoKit
 import ImageIO
 import UIKit
 
-struct LocalTrack: Codable {
+struct LocalTrack: Codable, Equatable {
     let id: String
     var title: String
     var artist: String
@@ -21,9 +22,36 @@ struct LocalTrack: Codable {
     var replayGain: LocalReplayGain? = nil
     var contentDigest: String? = nil
     var trackNo: Int? = nil
+    var referencedAudio: Bool? = nil
 }
 
-struct LocalPlaylist: Codable {
+private struct AudioReference: Codable {
+    let bookmark: Data?
+    let relativeComponents: [String]
+}
+
+final class AudioSourceAccess {
+    let url: URL
+    private let scope: URL?
+
+    init(url: URL, scope: URL? = nil) {
+        self.url = url
+        self.scope = scope
+    }
+
+    deinit { scope?.stopAccessingSecurityScopedResource() }
+}
+
+private final class ReferencedAudioPlayer: AVAudioPlayer {
+    private let source: AudioSourceAccess
+
+    init(source: AudioSourceAccess) throws {
+        self.source = source
+        try super.init(contentsOf: source.url)
+    }
+}
+
+struct LocalPlaylist: Codable, Equatable {
     let id: String
     let name: String
     let trackIds: [String]
@@ -99,8 +127,10 @@ struct LibraryBackup: Codable {
 struct ImportedFolder: Codable {
     let path: String
     let bookmark: Data?
+    var displayName: String?
+    var isWaveMP3: Bool?
 
-    var name: String { (path as NSString).lastPathComponent }
+    var name: String { displayName ?? (path as NSString).lastPathComponent }
 
     func resolve() -> URL? {
         guard let bookmark else { return nil }
@@ -121,7 +151,24 @@ struct LibraryBackupEntry: Codable {
     var digest: String?
 }
 
-struct LocalListeningStats: Codable {
+struct BackupImportFilter {
+    let entriesBySize: [Int: [LibraryBackupEntry]]
+
+    init(_ entries: [LibraryBackupEntry]) {
+        entriesBySize = Dictionary(grouping: entries, by: \.size)
+    }
+
+    func includes(size: Int, path: String, digest: String) -> Bool {
+        guard let entries = entriesBySize[size] else { return false }
+        let filename = (path as NSString).lastPathComponent
+        return entries.contains { entry in
+            if let expected = entry.digest { return expected == digest }
+            return entry.path == path || entry.path == filename
+        }
+    }
+}
+
+struct LocalListeningStats: Codable, Equatable {
     let trackId: String
     var playCount: Int
     var lastPlayedAt: String
@@ -132,14 +179,20 @@ struct LocalLibrary {
     static let formats: Set<String> = ["mp3", "m4a", "aac", "wav", "aiff", "aif", "caf", "flac"]
     let root: URL
     let media: URL
+    let waveMP3: URL
+    private static let waveMP3BackupKey = "wave.waveMP3.excludedFromBackup"
 
     init() throws {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: true)
         root = support.appendingPathComponent("Wave", isDirectory: true)
         media = root.appendingPathComponent("Media", isDirectory: true)
+        let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: true)
+        waveMP3 = documents.appendingPathComponent("WaveMP3", isDirectory: true)
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        try? ensureWaveMP3Directory()
     }
 
     func load() throws -> LocalIndex {
@@ -150,13 +203,70 @@ struct LocalLibrary {
         }
     }
 
+    var backupExcluded: Bool {
+        (try? root.resourceValues(forKeys: [.isExcludedFromBackup]).isExcludedFromBackup) ?? false
+    }
+
+    func setBackupExcluded(_ excluded: Bool) throws {
+        try setBackupExcluded(excluded, for: root)
+    }
+
+    var waveMP3BackupExcluded: Bool {
+        (try? waveMP3.resourceValues(forKeys: [.isExcludedFromBackup]).isExcludedFromBackup) ?? false
+    }
+
+    func ensureWaveMP3Directory() throws {
+        try FileManager.default.createDirectory(at: waveMP3, withIntermediateDirectories: true)
+        if UserDefaults.standard.bool(forKey: Self.waveMP3BackupKey), !waveMP3BackupExcluded {
+            try setBackupExcluded(true, for: waveMP3)
+        }
+    }
+
+    func setWaveMP3BackupExcluded(_ excluded: Bool) throws {
+        try ensureWaveMP3Directory()
+        try setBackupExcluded(excluded, for: waveMP3)
+        UserDefaults.standard.set(excluded, forKey: Self.waveMP3BackupKey)
+    }
+
+    private func setBackupExcluded(_ excluded: Bool, for url: URL) throws {
+        var directory = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = excluded
+        try directory.setResourceValues(values)
+    }
+
     func save(_ index: LocalIndex) throws {
         try JSONEncoder().encode(index).write(to: root.appendingPathComponent("index.json"),
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    func audioURL(_ track: LocalTrack) -> URL {
-        media.appendingPathComponent(track.id).appendingPathComponent(track.filename)
+    private func trackDirectory(_ id: String) -> URL {
+        media.appendingPathComponent(id, isDirectory: true)
+    }
+
+    func audioSource(_ track: LocalTrack) throws -> AudioSourceAccess {
+        let directory = trackDirectory(track.id)
+        guard track.referencedAudio == true else {
+            return AudioSourceAccess(url: directory.appendingPathComponent(track.filename))
+        }
+        let reference = try JSONDecoder().decode(AudioReference.self,
+            from: Data(contentsOf: directory.appendingPathComponent("source.json")))
+        guard reference.relativeComponents.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("/") })
+            else { throw CocoaError(.fileReadInvalidFileName) }
+        guard let bookmark = reference.bookmark else {
+            let url = reference.relativeComponents.reduce(waveMP3) { $0.appendingPathComponent($1) }
+            return AudioSourceAccess(url: url)
+        }
+        var stale = false
+        let source = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
+                             relativeTo: nil, bookmarkDataIsStale: &stale)
+        let scoped = source.startAccessingSecurityScopedResource()
+        let url = reference.relativeComponents.reduce(source) { $0.appendingPathComponent($1) }
+        return AudioSourceAccess(url: url, scope: scoped ? source : nil)
+    }
+
+    func makeAudioPlayer(_ track: LocalTrack) throws -> AVAudioPlayer {
+        try ReferencedAudioPlayer(source: audioSource(track))
     }
 
     func coverURL(_ id: String) -> URL {
@@ -199,22 +309,50 @@ struct LocalLibrary {
         }
     }
 
-    func importDocuments(_ urls: [URL], existing: [LocalTrack])
+    func importDocuments(_ urls: [URL], existing: [LocalTrack], existingFolders: [ImportedFolder],
+                         filter: BackupImportFilter?, checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
         -> (tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String], folders: [ImportedFolder]) {
         let manager = FileManager.default
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         var tracks: [LocalTrack] = []
         var failures: [String] = []
         var duplicates = 0
+        var checkpointed = 0
         var folders: [ImportedFolder] = []
+        var knownFolders: [String: ImportedFolder] = [:]
+        var usedNames = Set<String>()
+        let existingNames = Set(existingFolders.map(\.name))
+        var legacyNames = Set(existing.filter { $0.libraryFolderId.hasPrefix("folder:") }.map(\.libraryFolderName))
+            .subtracting(existingNames)
+        func uniqueName(_ base: String, avoiding reserved: Set<String>) -> String {
+            var name = base
+            var suffix = 2
+            while usedNames.contains(name) || reserved.contains(name) {
+                name = "\(base) (\(suffix))"
+                suffix += 1
+            }
+            return name
+        }
+        for folder in existingFolders.sorted(by: { $0.path < $1.path }) where knownFolders[folder.path] == nil {
+            let name = usedNames.contains(folder.name) ? uniqueName(folder.name, avoiding: existingNames.union(legacyNames)) : folder.name
+            knownFolders[folder.path] = ImportedFolder(path: folder.path, bookmark: folder.bookmark,
+                                                       displayName: name, isWaveMP3: folder.isWaveMP3)
+            usedNames.insert(name)
+        }
         let fingerprints = ImportFingerprints(existing: existing)
-        func add(_ url: URL, path: String? = nil, folder: String? = nil) throws {
+        func add(_ url: URL, path: String? = nil, folder: String? = nil,
+                 bookmark: Data? = nil, relative: [String] = []) throws {
             do {
-                let track = try copyTrack(url, relativePath: path, folderName: folder, fingerprints: fingerprints)
+                let track = try autoreleasepool {
+                    try indexTrack(url, relativePath: path, folderName: folder, bookmark: bookmark,
+                                   relativeComponents: relative, fingerprints: fingerprints, filter: filter)
+                }
                 tracks.append(track)
                 if let digest = track.contentDigest { fingerprints.known.insert(digest) }
             } catch ImportError.duplicate {
                 duplicates += 1
+            } catch ImportError.notInBackup {
+                return
             }
         }
         for source in urls {
@@ -224,10 +362,17 @@ struct LocalLibrary {
                 let values = try source.resourceValues(forKeys: keys)
                 guard values.isSymbolicLink != true else { throw ImportError.unsupported }
                 if values.isDirectory == true {
+                    let isWaveMP3 = source.resolvingSymlinksInPath().path == waveMP3.resolvingSymlinksInPath().path
                     let bookmark = try? source.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
-                    folders.append(ImportedFolder(path: source.path, bookmark: bookmark))
-                    let name = source.lastPathComponent
-                    let startCount = tracks.count + failures.count + duplicates
+                    let originalName = source.lastPathComponent
+                    let name = knownFolders[source.path]?.name ?? (legacyNames.remove(originalName) != nil
+                        ? originalName : uniqueName(originalName, avoiding: legacyNames))
+                    usedNames.insert(name)
+                    let folder = ImportedFolder(path: source.path, bookmark: bookmark ?? knownFolders[source.path]?.bookmark,
+                                                displayName: name, isWaveMP3: isWaveMP3 ? true : nil)
+                    knownFolders[source.path] = folder
+                    folders.append(folder)
+                    let startCount = tracks.count + failures.count + duplicates + checkpointed
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
                         failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
@@ -240,32 +385,53 @@ struct LocalLibrary {
                             if attributes.isSymbolicLink == true { enumerator.skipDescendants(); continue }
                             guard attributes.isRegularFile == true,
                                   Self.formats.contains(file.pathExtension.lowercased()) else { continue }
+                            if let filter, attributes.fileSize.flatMap({ filter.entriesBySize[$0] }) == nil { continue }
                             let relative = file.pathComponents.dropFirst(source.pathComponents.count)
                             let path = ([name] + Array(relative)).joined(separator: "/")
-                            try add(file, path: path, folder: name)
+                            try add(file, path: path, folder: name, bookmark: folder.bookmark, relative: Array(relative))
                         } catch {
-                            failures.append(file.lastPathComponent + " (" + error.localizedDescription + ")")
+                            failures.append(Self.importFailure(file, error))
+                        }
+                        if tracks.count >= 20 {
+                            checkpoint(tracks, folders)
+                            checkpointed += tracks.count
+                            tracks.removeAll(keepingCapacity: true)
                         }
                     }
-                    if tracks.count + failures.count + duplicates == startCount {
+                    if filter == nil && tracks.count + failures.count + duplicates + checkpointed == startCount {
                         failures.append(name + " (aucun fichier audio compatible)")
                     }
                 } else {
                     try add(source)
                 }
             } catch {
-                failures.append(source.lastPathComponent + " (" + error.localizedDescription + ")")
+                failures.append(Self.importFailure(source, error))
+            }
+            if tracks.count >= 20 {
+                checkpoint(tracks, folders)
+                checkpointed += tracks.count
+                tracks.removeAll(keepingCapacity: true)
             }
         }
         return (tracks, duplicates, failures, fingerprints.recovered, folders)
     }
 
+    private static func importFailure(_ file: URL, _ error: Error) -> String {
+        let native = error as NSError
+        let reason = native.domain == NSOSStatusErrorDomain && native.code == Int(kAudioFileInvalidFileError)
+            ? "contenu audio invalide ou incompatible avec ce format"
+            : error.localizedDescription
+        return file.lastPathComponent + " (" + reason + ")"
+    }
+
     func waveform(for track: LocalTrack, isCancelled: () -> Bool) throws -> [Float] {
         let barCount = 240
-        let cache = audioURL(track).deletingLastPathComponent().appendingPathComponent("waveform-v2.json")
+        let cache = trackDirectory(track.id).appendingPathComponent("waveform-v2.json")
         if let data = try? Data(contentsOf: cache), let peaks = try? JSONDecoder().decode([Float].self, from: data),
            peaks.count == barCount { return peaks }
-        let file = try AVAudioFile(forReading: audioURL(track), commonFormat: .pcmFormatFloat32, interleaved: false)
+        let source = try audioSource(track)
+        defer { withExtendedLifetime(source) {} }
+        let file = try AVAudioFile(forReading: source.url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let length = file.length
         guard length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16384) else {
             throw ImportError.unsupported
@@ -315,8 +481,9 @@ struct LocalLibrary {
         return peaks
     }
 
-    private func copyTrack(_ source: URL, relativePath: String?, folderName: String?,
-                           fingerprints: ImportFingerprints) throws -> LocalTrack {
+    private func indexTrack(_ source: URL, relativePath: String?, folderName: String?, bookmark: Data?,
+                            relativeComponents: [String], fingerprints: ImportFingerprints,
+                            filter: BackupImportFilter?) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
         let id = UUID().uuidString
@@ -324,58 +491,67 @@ struct LocalLibrary {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         do {
-            let filename = "audio." + ext
-            let destination = folder.appendingPathComponent(filename)
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             var coordinationError: NSError?
-            var copyError: Error?
-            var digest: String?
+            var readError: Error?
+            var result: LocalTrack?
             NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
                 do {
                     let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ImportError.unsupported }
+                    if let filter, values.fileSize.flatMap({ filter.entriesBySize[$0] }) == nil { throw ImportError.notInBackup }
                     let hash = try ImportFingerprints.digest(of: url)
+                    if let filter, !filter.includes(size: values.fileSize ?? 0, path: relativePath ?? source.lastPathComponent,
+                                                    digest: hash) { throw ImportError.notInBackup }
                     if let size = values.fileSize { fingerprints.indexExisting(size: size, library: self) }
                     guard !fingerprints.known.contains(hash) else { throw ImportError.duplicate }
-                    try FileManager.default.copyItem(at: url, to: destination)
-                    digest = hash
-                } catch { copyError = error }
+                    let waveRoot = waveMP3.resolvingSymlinksInPath().pathComponents
+                    let filePath = source.resolvingSymlinksInPath().pathComponents
+                    let reference: AudioReference
+                    if filePath.count > waveRoot.count && filePath.starts(with: waveRoot) {
+                        reference = AudioReference(bookmark: nil, relativeComponents: Array(filePath.dropFirst(waveRoot.count)))
+                    } else {
+                        reference = try AudioReference(
+                            bookmark: bookmark ?? source.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil),
+                            relativeComponents: bookmark == nil ? [] : relativeComponents)
+                    }
+                    let player = try AVAudioPlayer(contentsOf: url)
+                    guard player.duration.isFinite, player.duration > 0 else { throw ImportError.unsupported }
+                    let asset = AVURLAsset(url: url)
+                    var cover: String?
+                    if let data = AVMetadataItem.metadataItems(from: asset.commonMetadata, filteredByIdentifier: .commonIdentifierArtwork).first?.dataValue,
+                       let image = CGImageSourceCreateWithData(data as CFData, nil), let jpeg = Self.thumbnail(from: image) {
+                        try jpeg.write(to: coverURL(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                        cover = "/cover/" + id
+                    }
+                    try JSONEncoder().encode(reference).write(to: folder.appendingPathComponent("source.json"),
+                                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    let track = LocalTrack(id: id, title: source.deletingPathExtension().lastPathComponent,
+                        artist: "Artiste inconnu", album: "Album inconnu", albumArtist: "Artiste inconnu", genre: [],
+                        duration: player.duration, relPath: relativePath ?? source.lastPathComponent, filename: source.lastPathComponent,
+                        size: values.fileSize ?? 0, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
+                        libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports",
+                        replayGain: LocalReplayGain(url: url), contentDigest: hash, referencedAudio: true)
+                    result = applyTags(to: track, asset: asset)
+                } catch { readError = error }
             }
-            if let copyError { throw copyError }
+            if let readError { throw readError }
             if let coordinationError { throw coordinationError }
-            guard let digest else { throw ImportError.unsupported }
-            try FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
-
-            let player = try AVAudioPlayer(contentsOf: destination)
-            guard player.duration.isFinite, player.duration > 0 else { throw ImportError.unsupported }
-            let asset = AVURLAsset(url: destination)
-            let metadata = asset.commonMetadata
-
-            var cover: String?
-            if let data = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first?.dataValue,
-               let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let jpeg = Self.thumbnail(from: source) {
-                try jpeg.write(to: coverURL(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                cover = "/cover/" + id
-            }
-            let size = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            let track = LocalTrack(id: id, title: source.deletingPathExtension().lastPathComponent,
-                artist: "Artiste inconnu", album: "Album inconnu", albumArtist: "Artiste inconnu", genre: [],
-                duration: player.duration, relPath: relativePath ?? source.lastPathComponent, filename: filename,
-                size: size, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
-                libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports",
-                replayGain: LocalReplayGain(url: destination), contentDigest: digest)
-            return refreshedTags(for: track, asset: asset)
+            guard let result else { throw ImportError.unsupported }
+            return result
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
     }
 
-    func refreshedTags(for track: LocalTrack, asset: AVURLAsset? = nil) -> LocalTrack {
-        let asset = asset ?? AVURLAsset(url: audioURL(track))
+    func refreshedTags(for track: LocalTrack) -> LocalTrack {
+        guard let source = try? audioSource(track) else { return track }
+        return withExtendedLifetime(source) { applyTags(to: track, asset: AVURLAsset(url: source.url)) }
+    }
+
+    private func applyTags(to track: LocalTrack, asset: AVURLAsset) -> LocalTrack {
         let common = asset.commonMetadata
         let metadata = asset.metadata
         func tag(_ key: AVMetadataIdentifier, in items: [AVMetadataItem]) -> String? {
@@ -402,6 +578,7 @@ struct LocalLibrary {
 private enum ImportError: LocalizedError {
     case unsupported
     case duplicate
+    case notInBackup
     var errorDescription: String? { "Format audio non pris en charge." }
 }
 
@@ -417,7 +594,8 @@ private final class ImportFingerprints {
 
     func indexExisting(size: Int, library: LocalLibrary) {
         for track in legacyBySize.removeValue(forKey: size) ?? [] {
-            if let hash = try? Self.digest(of: library.audioURL(track)) {
+            if let source = try? library.audioSource(track),
+               let hash = try? withExtendedLifetime(source, { try Self.digest(of: source.url) }) {
                 known.insert(hash)
                 recovered[track.id] = hash
             }

@@ -1,5 +1,5 @@
 import { ArrowRightToLine, FolderTree, Heart, ListMusic, Search, Sparkles } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../types/music';
 import { formatTime } from '../lib/format';
 import { withAuthUrl } from '../lib/api';
@@ -36,6 +36,8 @@ interface Props {
   views?: readonly LibraryView[];
   showSearch?: boolean;
   showFilters?: boolean;
+  showFolderFilter?: boolean;
+  showTrackTools?: boolean;
   showEmptyState?: boolean;
   preserveTrackOrder?: boolean;
   allowReverseOrder?: boolean;
@@ -105,6 +107,8 @@ export const Library = memo(function Library({
   coverSource = withAuthUrl,
   showSearch = true,
   showFilters = true,
+  showFolderFilter = true,
+  showTrackTools = true,
   showEmptyState = true,
   preserveTrackOrder = false,
   allowReverseOrder = false,
@@ -216,6 +220,8 @@ export const Library = memo(function Library({
     return openCollection.albumIds.map((id) => albumsById.get(id)).filter((album): album is Album => Boolean(album));
   }, [albumsById, openCollection]);
 
+  const trackTouch = useRef<{ id: string; pointer: number; x: number; y: number } | null>(null);
+  const lastTouchPlay = useRef<{ id: string; at: number } | null>(null);
   const playVisibleTrack = (track: Track) => {
     if (selection && !favoriteOnly) {
       const next = new Set(selection);
@@ -225,6 +231,14 @@ export const Library = memo(function Library({
       return;
     }
     onPlay(track, visibleTracks.map((item) => item.id));
+  };
+  const playAfterTouch = (event: PointerEvent<HTMLButtonElement>, track: Track) => {
+    const start = trackTouch.current;
+    trackTouch.current = null;
+    if (!favoriteOnly || start?.pointer !== event.pointerId || start.id !== track.id ||
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+    lastTouchPlay.current = { id: track.id, at: performance.now() };
+    playVisibleTrack(track);
   };
 
   const openPlaylist = (collection: OpenCollection) => {
@@ -288,13 +302,13 @@ export const Library = memo(function Library({
       </div>}
 
       {showFilters && <div className={active === 'tracks' ? 'library-filters titles-filters' : 'library-filters'}>
-        <label>
+        {showFolderFilter && <label>
           <span>Dossier</span>
           <select value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
             <option value="all">Tous</option>
             {folderOptions.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
-        </label>
+        </label>}
         {active !== 'tracks' && (
           <label>
             <span>Genre</span>
@@ -336,7 +350,7 @@ export const Library = memo(function Library({
       {active === 'most-played' && !visibleTracks.length && <p className="up-next-empty">Aucune écoute enregistrée pour cette sélection. Le classement apparaîtra après vos premières écoutes.</p>}
       {(active === 'tracks' || active === 'favorites' || active === 'most-played' || openCollection) && (
         <>
-        {visibleTracks.length > 0 && (allowReverseOrder || onAddSelection) && <div className="library-track-tools">
+        {visibleTracks.length > 0 && (showTrackTools || selection) && (allowReverseOrder || onAddSelection) && <div className="library-track-tools">
           {allowReverseOrder && <button type="button" aria-pressed={reverseOrder} onClick={() => setReverseOrder(!reverseOrder)}>
             Inverser le tri
           </button>}
@@ -359,8 +373,19 @@ export const Library = memo(function Library({
               className={track.id === currentTrackId ? 'track-row current' : 'track-row'}
               key={track.id}
             >
-              <button className="row-main" aria-pressed={selection && !favoriteOnly ? selection.has(track.id) : undefined}
-                onClick={() => playVisibleTrack(track)}>
+              <button type="button" className="row-main" aria-pressed={selection && !favoriteOnly ? selection.has(track.id) : undefined}
+                onPointerDown={favoriteOnly ? event => {
+                  if (event.pointerType === 'touch' && event.isPrimary) {
+                    trackTouch.current = { id: track.id, pointer: event.pointerId, x: event.clientX, y: event.clientY };
+                  }
+                } : undefined}
+                onPointerCancel={favoriteOnly ? () => { trackTouch.current = null; } : undefined}
+                onPointerUp={favoriteOnly ? event => playAfterTouch(event, track) : undefined}
+                onClick={event => {
+                  const touch = lastTouchPlay.current;
+                  if (event.detail > 0 && touch?.id === track.id && performance.now() - touch.at < 450) return;
+                  playVisibleTrack(track);
+                }}>
                 <span className="track-index">{String(index + 1).padStart(2, '0')}</span>
                 <span className="thumb">
                   {track.coverUrl ? <img src={coverSource(track.coverUrl)} alt="" loading="lazy" decoding="async" /> : <ListMusic size={18} />}

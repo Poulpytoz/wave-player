@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-struct LocalReplayGain: Codable {
+struct LocalReplayGain: Codable, Equatable {
     private var values: [String: Double] = [:]
 
     init(url: URL) {
