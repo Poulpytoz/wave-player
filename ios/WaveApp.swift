@@ -121,6 +121,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         web.navigationDelegate = self
         web.isOpaque = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        let settingsBackGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleSettingsBackGesture(_:)))
+        settingsBackGesture.edges = .left
+        settingsBackGesture.cancelsTouchesInView = false
+        web.addGestureRecognizer(settingsBackGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide
@@ -134,6 +138,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             self.web.evaluateJavaScript("window.waveProgress(\(position))")
         }
         web.load(URLRequest(url: URL(string: "wave://local/index.html")!))
+    }
+
+    @objc private func handleSettingsBackGesture(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, gesture.translation(in: web).x > 64 else { return }
+        web.evaluateJavaScript("window.waveSettingsBack?.()", completionHandler: nil)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

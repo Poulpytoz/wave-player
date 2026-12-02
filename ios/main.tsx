@@ -54,6 +54,7 @@ declare global {
     waveProgress: (seconds: number) => void;
     waveSeekComplete: (request: number, seconds: number) => void;
     waveStatistics: (daily: DailyListening) => void;
+    waveSettingsBack: () => void;
     wavePeaks: (result: { id: string; peaks?: number[] }) => void;
     wavePlayComplete: (request: number, started: boolean) => void;
     waveBatchProgress: (total: number, completed: number, failed: number) => void;
@@ -731,6 +732,12 @@ function Wave() {
     if (settingsSection) setSettingsSection(null);
     else setSettingsOpen(false);
   };
+  useEffect(() => {
+    window.waveSettingsBack = () => {
+      if (settingsOpen) goBackSettings();
+    };
+    return () => { window.waveSettingsBack = () => {}; };
+  }, [settingsOpen, settingsSection]);
   const homeList = view === 'tracks' && !folder && !collection && !trackCategory && !manageTracks;
   const fromCollection = (view: LibraryView = 'tracks', path: string[] | null = null, selection: CollectionId | null = null) => {
     openCategory(undefined, path);
