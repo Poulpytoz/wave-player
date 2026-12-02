@@ -52,6 +52,7 @@ struct LocalIndex: Codable {
     var preferences: LocalPreferences?
     var equalizer: LocalEqualizer?
     var bookmarks: [String: [LocalBookmark]]?
+    var importedFolders: [ImportedFolder]?
 }
 
 struct DailyListening: Codable {
@@ -92,6 +93,21 @@ struct LibraryBackup: Codable {
     let version: Int
     let entries: [LibraryBackupEntry]
     let playlists: [LocalPlaylist]
+    var folders: [ImportedFolder]?
+}
+
+struct ImportedFolder: Codable {
+    let path: String
+    let bookmark: Data?
+
+    var name: String { (path as NSString).lastPathComponent }
+
+    func resolve() -> URL? {
+        guard let bookmark else { return nil }
+        var stale = false
+        return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI],
+                        relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
 }
 
 struct LibraryBackupEntry: Codable {
@@ -102,6 +118,7 @@ struct LibraryBackupEntry: Codable {
     let favoriteDate: String?
     let listening: LocalListeningStats?
     let bookmarks: [LocalBookmark]
+    var digest: String?
 }
 
 struct LocalListeningStats: Codable {
@@ -183,12 +200,13 @@ struct LocalLibrary {
     }
 
     func importDocuments(_ urls: [URL], existing: [LocalTrack])
-        -> (tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String]) {
+        -> (tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String], folders: [ImportedFolder]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         var tracks: [LocalTrack] = []
         var failures: [String] = []
         var duplicates = 0
+        var folders: [ImportedFolder] = []
         let fingerprints = ImportFingerprints(existing: existing)
         func add(_ url: URL, path: String? = nil, folder: String? = nil) throws {
             do {
@@ -206,6 +224,8 @@ struct LocalLibrary {
                 let values = try source.resourceValues(forKeys: keys)
                 guard values.isSymbolicLink != true else { throw ImportError.unsupported }
                 if values.isDirectory == true {
+                    let bookmark = try? source.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+                    folders.append(ImportedFolder(path: source.path, bookmark: bookmark))
                     let name = source.lastPathComponent
                     let startCount = tracks.count + failures.count + duplicates
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
@@ -237,7 +257,7 @@ struct LocalLibrary {
                 failures.append(source.lastPathComponent + " (" + error.localizedDescription + ")")
             }
         }
-        return (tracks, duplicates, failures, fingerprints.recovered)
+        return (tracks, duplicates, failures, fingerprints.recovered, folders)
     }
 
     func waveform(for track: LocalTrack, isCancelled: () -> Bool) throws -> [Float] {

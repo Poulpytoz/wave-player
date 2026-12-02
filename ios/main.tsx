@@ -14,6 +14,7 @@ type Snapshot = {
   rescanning?: boolean;
   restoringBackup?: boolean;
   backupStatus?: string;
+  backupFoldersToReconnect?: string[];
   waveformBatch?: { total: number; completed: number; failed: number };
   openPlayer?: boolean;
   tracks: Track[];
@@ -826,13 +827,19 @@ function Wave() {
         <div className="offline-storage">
           <p>{state.tracks.length} titres · {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
             .format(audioSize / (audioSize >= 1e9 ? 1e9 : 1e6))} {audioSize >= 1e9 ? 'Go' : 'Mo'} d’audio</p>
-          <p>Le fichier JSON contient les favoris, playlists, statistiques et signets. Les fichiers audio et les pochettes sont à sauvegarder séparément. Importe les morceaux avant de restaurer le JSON.</p>
+          <p>Le fichier JSON conserve les dossiers source, les favoris, les playlists, les statistiques et les signets. Garde les fichiers audio d’origine pour que Wave Player puisse les réimporter.</p>
           <div className="offline-settings-actions">
             <button onClick={() => send('exportLibrary')}>Sauvegarder la bibliothèque</button>
             <button disabled={state.importing || state.restoringBackup} onClick={() => send('importPreferences')}>
               {state.restoringBackup ? 'Restauration en cours…' : 'Restaurer une sauvegarde'}
             </button>
           </div>
+          {state.backupFoldersToReconnect && <>
+            {state.backupFoldersToReconnect.length > 0 && <p>Dossiers d’origine : {state.backupFoldersToReconnect.join(', ')}</p>}
+            <button type="button" disabled={state.importing || state.restoringBackup} onClick={() => send('reconnectBackupFolders')}>
+              Reconnecter les dossiers
+            </button>
+          </>}
           <p>Pour libérer de l’espace, utilise Sélectionner dans la liste des titres.</p>
         </div></>}
         </div>}

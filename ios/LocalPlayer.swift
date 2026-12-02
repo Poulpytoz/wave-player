@@ -92,7 +92,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String]) {
+    func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String],
+                    recoveredDigests: [String: String], folders: [ImportedFolder]) {
         let original = state
         if !recoveredDigests.isEmpty {
             for index in state.tracks.indices {
@@ -100,6 +101,11 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             }
         }
         state.tracks += tracks
+        if !folders.isEmpty {
+            var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            for folder in folders where folder.bookmark != nil || saved[folder.path] == nil { saved[folder.path] = folder }
+            state.importedFolders = saved.values.sorted { $0.path < $1.path }
+        }
         state.position = position
         do {
             try library.save(state)
@@ -246,24 +252,44 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let entries = state.tracks.map { track in
             LibraryBackupEntry(id: track.id, path: track.relPath, size: track.size,
                 favorite: state.favorites.contains(track.id), favoriteDate: state.favoriteDates?[track.id],
-                listening: state.listening?[track.id], bookmarks: state.bookmarks?[track.id] ?? [])
+                listening: state.listening?[track.id], bookmarks: state.bookmarks?[track.id] ?? [], digest: track.contentDigest)
         }
-        return LibraryBackup(version: 1, entries: entries, playlists: state.playlists)
+        var folders = state.importedFolders ?? []
+        let names = Set(folders.map(\.name))
+        let oldFolders = Set(state.tracks.filter { $0.libraryFolderId.hasPrefix("folder:") }.map(\.libraryFolderName))
+        folders += oldFolders.subtracting(names).sorted().map { ImportedFolder(path: $0, bookmark: nil) }
+        return LibraryBackup(version: 1, entries: entries, playlists: state.playlists, folders: folders)
     }
 
-    func restoreLibraryBackup(_ backup: LibraryBackup) {
-        guard backup.version == 1 else { return }
+    func matchBackupEntries(_ backup: LibraryBackup) -> [String: String] {
         var matches: [String: String] = [:]
-        var next = state
         let byPath = Dictionary(grouping: state.tracks, by: \.relPath)
         let byFilename = Dictionary(grouping: state.tracks) { ($0.relPath as NSString).lastPathComponent }
         let byId = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byDigest = Dictionary(state.tracks.compactMap { track in track.contentDigest.map { ($0, track) } },
+                                  uniquingKeysWith: { first, _ in first })
         for entry in backup.entries {
             let exact = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
             let filename = (entry.path as NSString).lastPathComponent
             let candidates = exact.isEmpty ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
-            guard let track = byId[entry.id] ?? (candidates.count == 1 ? candidates.first : nil) else { continue }
+            let compatible = candidates.filter { candidate in
+                entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest
+            }
+            let track = byId[entry.id] ?? entry.digest.flatMap { byDigest[$0] }
+                ?? (compatible.count == 1 ? compatible.first : nil)
+            guard let track else { continue }
             matches[entry.id] = track.id
+        }
+        return matches
+    }
+
+    func restoreLibraryBackup(_ backup: LibraryBackup) {
+        guard backup.version == 1 else { return }
+        let matches = matchBackupEntries(backup)
+        let byId = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var next = state
+        for entry in backup.entries {
+            guard let id = matches[entry.id], let track = byId[id] else { continue }
             if entry.favorite {
                 next.favorites.insert(track.id)
                 next.disliked?.remove(track.id)

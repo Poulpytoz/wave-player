@@ -66,6 +66,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var pendingWaveformIds: Set<String> = []
     private var pendingAudio: [URL] = []
     private weak var preferencesPicker: UIDocumentPickerViewController?
+    private weak var restoreFoldersPicker: UIDocumentPickerViewController?
+    private var pendingLibraryRestore: LibraryBackup?
     private weak var coverPicker: UIDocumentPickerViewController?
     private var coverTrackId: String?
     private let waveformQueue = OperationQueue()
@@ -152,6 +154,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "ready": ready = true; sendState(); prepareUpcomingWaveform()
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
+        case "reconnectBackupFolders": showRestoreFoldersPicker()
         case "waveform": loadWaveform(id)
         case "generateMissingWaveforms": generateMissingWaveforms()
         case "statistics":
@@ -369,9 +372,18 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func showPicker(folders: Bool) {
-        guard !importing, presentedViewController == nil else { return }
+        guard !importing, !restoringBackup, presentedViewController == nil else { return }
         let types = Set(LocalLibrary.formats.compactMap { UTType(filenameExtension: $0, conformingTo: .audio) })
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : Array(types.union([.audio])), asCopy: false)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func showRestoreFoldersPicker() {
+        guard pendingLibraryRestore != nil, !importing, !restoringBackup, presentedViewController == nil else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        restoreFoldersPicker = picker
         picker.allowsMultipleSelection = true
         picker.delegate = self
         present(picker, animated: true)
@@ -448,7 +460,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func readPreferences(_ url: URL) {
-        guard !restoringBackup else { return }
+        guard !restoringBackup, !importing else { return }
+        pendingLibraryRestore = nil
         restoringBackup = true
         backupStatus = "Lecture de la sauvegarde…"
         sendState()
@@ -478,13 +491,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             let failure = error == nil ? readFailure : "Impossible d’accéder à la sauvegarde dans Fichiers."
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.restoringBackup = false
                 if let library {
-                    self.player.restoreLibraryBackup(library)
-                    self.backupStatus = self.player.message
-                    self.sendState()
+                    self.restoreLibrary(library)
                     return
                 }
+                self.restoringBackup = false
                 if let settings {
                     self.player.applyPreferences(settings)
                     if let equalizer {
@@ -494,6 +505,38 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 }
                 self.backupStatus = settings != nil ? "Réglages importés." : (failure ?? "Fichier de sauvegarde Wave Player invalide ou incompatible.")
                 self.sendState()
+                self.importAudio([])
+            }
+        }
+    }
+
+    private func restoreLibrary(_ backup: LibraryBackup, selectedFolders: [URL]? = nil) {
+        restoringBackup = true
+        backupStatus = "Restauration des dossiers audio…"
+        sendState()
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.player.restoreLibraryBackup(backup)
+            let missing = self.player.matchBackupEntries(backup).count < backup.entries.count
+            self.pendingLibraryRestore = missing ? backup : nil
+            self.backupStatus = self.player.message
+            if missing { self.backupStatus = (self.backupStatus ?? "") + " Tu peux reconnecter les dossiers d’origine depuis Fichiers." }
+            self.restoringBackup = false
+            self.sendState()
+            self.importAudio([])
+        }
+        if let selectedFolders, !selectedFolders.isEmpty {
+            runImport(selectedFolders, completion: finish)
+        } else if player.matchBackupEntries(backup).count == backup.entries.count {
+            finish()
+        } else {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let folders = Set((backup.folders ?? []).compactMap { $0.resolve() })
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if folders.isEmpty { finish() }
+                    else { self.runImport(Array(folders), completion: finish) }
+                }
             }
         }
     }
@@ -509,6 +552,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if controller === restoreFoldersPicker {
+            if let backup = pendingLibraryRestore, !urls.isEmpty { restoreLibrary(backup, selectedFolders: urls) }
+            return
+        }
         if controller === preferencesPicker {
             if let url = urls.first { readPreferences(url) }
             return
@@ -523,9 +570,13 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     func importAudio(_ urls: [URL]) {
         pendingAudio.append(contentsOf: urls)
-        guard !importing, !pendingAudio.isEmpty else { return }
+        guard !importing, !restoringBackup, !pendingAudio.isEmpty else { return }
         let batch = pendingAudio
         pendingAudio.removeAll()
+        runImport(batch) { [weak self] in self?.importAudio([]) }
+    }
+
+    private func runImport(_ batch: [URL], completion: @escaping () -> Void) {
         importing = true
         sendState()
         let library = player.library
@@ -536,11 +587,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 guard let self else { return }
                 self.importing = false
                 self.player.addImports(result.tracks, duplicates: result.duplicates, failures: result.failures,
-                    recoveredDigests: result.recoveredDigests)
+                    recoveredDigests: result.recoveredDigests, folders: result.folders)
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()
-                self.importAudio([])
+                completion()
             }
         }
     }
@@ -551,6 +602,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let snapshot = Snapshot(tracks: state.tracks, favorites: state.favorites, playlists: state.playlists,
             openPlayer: openPlayerOnNextSnapshot, rescanning: rescanning, waveformBatch: waveformBatch,
             restoringBackup: restoringBackup, backupStatus: backupStatus,
+            backupFoldersToReconnect: pendingLibraryRestore.map { Array(Set(($0.folders ?? []).map(\.name))).sorted() },
             favoriteDates: state.favoriteDates ?? [:],
             bookmarks: state.queue.indices.contains(state.index) ? state.bookmarks?[state.queue[state.index]] ?? [] : [],
             segmentLoop: player.segmentLoop,
@@ -588,6 +640,7 @@ private struct Snapshot: Encodable {
     let waveformBatch: WaveformBatch?
     let restoringBackup: Bool
     let backupStatus: String?
+    let backupFoldersToReconnect: [String]?
     let favoriteDates: [String: String]
     let bookmarks: [LocalBookmark]
     let segmentLoop: LocalLoop?
