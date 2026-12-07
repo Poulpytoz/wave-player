@@ -116,14 +116,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String],
-                    recoveredDigests: [String: String], folders: [ImportedFolder], previouslySaved: Int = 0) {
+    func addImports(_ tracks: [LocalTrack], failures: [String],
+                    folders: [ImportedFolder], previouslySaved: Int = 0) {
         let original = state
-        if !recoveredDigests.isEmpty {
-            for index in state.tracks.indices {
-                if let digest = recoveredDigests[state.tracks[index].id] { state.tracks[index].contentDigest = digest }
-            }
-        }
         state.tracks += tracks
         if !folders.isEmpty {
             var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -134,7 +129,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         do {
             try library.save(state)
             message = "\(previouslySaved + tracks.count) morceau(x) importé(s)."
-            if duplicates > 0 { message += " \(duplicates) doublon(s) ignoré(s)." }
             if !failures.isEmpty {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
@@ -290,23 +284,29 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     func matchBackupEntries(_ backup: LibraryBackup) -> [String: String] {
         var matches: [String: String] = [:]
+        var assigned = Set<String>()
         let byPath = Dictionary(grouping: state.tracks, by: \.relPath)
         let byFilename = Dictionary(grouping: state.tracks) { ($0.relPath as NSString).lastPathComponent }
         let byId = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let byDigest = Dictionary(state.tracks.compactMap { track in track.contentDigest.map { ($0, track) } },
-                                  uniquingKeysWith: { first, _ in first })
+        let byDigest = Dictionary(grouping: state.tracks.compactMap { track in
+            track.contentDigest.map { ($0, track) }
+        }, by: { $0.0 })
         for entry in backup.entries {
             let exact = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
             let filename = (entry.path as NSString).lastPathComponent
             let candidates = exact.isEmpty && entry.path == filename
                 ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
             let compatible = candidates.filter { candidate in
-                entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest
+                !assigned.contains(candidate.id) &&
+                (entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest)
             }
-            let track = byId[entry.id] ?? entry.digest.flatMap { byDigest[$0] }
-                ?? (compatible.count == 1 ? compatible.first : nil)
+            let original = byId[entry.id].filter { !assigned.contains($0.id) }
+            let pathMatch = compatible.count == 1 ? compatible.first : nil
+            let digestMatches = entry.digest.flatMap { byDigest[$0] }?.map(\.1).filter { !assigned.contains($0.id) } ?? []
+            let track = original ?? pathMatch ?? (digestMatches.count == 1 ? digestMatches.first : nil)
             guard let track else { continue }
             matches[entry.id] = track.id
+            assigned.insert(track.id)
         }
         return matches
     }

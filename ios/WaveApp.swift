@@ -728,7 +728,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders, filter: filter) { tracks, folders in
                 let committed = DispatchQueue.main.sync { [weak self] () -> Set<String> in
                     guard let self else { return [] }
-                    self.player.addImports(tracks, duplicates: 0, failures: [], recoveredDigests: [:], folders: folders)
+                    self.player.addImports(tracks, failures: [], folders: folders)
                     let accepted = Set(self.player.state.tracks.map(\.id)).intersection(tracks.map(\.id))
                     self.importedWaveforms.formUnion(accepted)
                     return accepted
@@ -741,8 +741,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.importing = false
-                self.player.addImports(result.tracks, duplicates: result.duplicates, failures: failures,
-                    recoveredDigests: result.recoveredDigests, folders: result.folders, previouslySaved: previouslySaved)
+                self.player.addImports(result.tracks, failures: failures,
+                    folders: result.folders, previouslySaved: previouslySaved)
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()

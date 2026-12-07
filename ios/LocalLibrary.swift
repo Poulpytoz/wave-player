@@ -309,12 +309,11 @@ struct LocalLibrary {
 
     func importDocuments(_ urls: [URL], existing: [LocalTrack], existingFolders: [ImportedFolder],
                          filter: BackupImportFilter?, checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
-        -> (tracks: [LocalTrack], duplicates: Int, failures: [String], recoveredDigests: [String: String], folders: [ImportedFolder]) {
+        -> (tracks: [LocalTrack], failures: [String], folders: [ImportedFolder]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         var tracks: [LocalTrack] = []
         var failures: [String] = []
-        var duplicates = 0
         var checkpointed = 0
         var folders: [ImportedFolder] = []
         var knownFolders: [String: ImportedFolder] = [:]
@@ -337,18 +336,14 @@ struct LocalLibrary {
                                                        displayName: name, isWaveMP3: folder.isWaveMP3)
             usedNames.insert(name)
         }
-        let fingerprints = ImportFingerprints(existing: existing)
         func add(_ url: URL, path: String? = nil, folder: String? = nil,
                  bookmark: Data? = nil, relative: [String] = []) throws {
             do {
                 let track = try autoreleasepool {
                     try indexTrack(url, relativePath: path, folderName: folder, bookmark: bookmark,
-                                   relativeComponents: relative, fingerprints: fingerprints, filter: filter)
+                                   relativeComponents: relative, filter: filter)
                 }
                 tracks.append(track)
-                if let digest = track.contentDigest { fingerprints.known.insert(digest) }
-            } catch ImportError.duplicate {
-                duplicates += 1
             } catch ImportError.notInBackup {
                 return
             }
@@ -370,7 +365,7 @@ struct LocalLibrary {
                                                 displayName: name, isWaveMP3: isWaveMP3 ? true : nil)
                     knownFolders[source.path] = folder
                     folders.append(folder)
-                    let startCount = tracks.count + failures.count + duplicates + checkpointed
+                    let startCount = tracks.count + failures.count + checkpointed
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
                         failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
@@ -396,7 +391,7 @@ struct LocalLibrary {
                             tracks.removeAll(keepingCapacity: true)
                         }
                     }
-                    if filter == nil && tracks.count + failures.count + duplicates + checkpointed == startCount {
+                    if filter == nil && tracks.count + failures.count + checkpointed == startCount {
                         failures.append(name + " (aucun fichier audio compatible)")
                     }
                 } else {
@@ -411,7 +406,7 @@ struct LocalLibrary {
                 tracks.removeAll(keepingCapacity: true)
             }
         }
-        return (tracks, duplicates, failures, fingerprints.recovered, folders)
+        return (tracks, failures, folders)
     }
 
     private static func importFailure(_ file: URL, _ error: Error) -> String {
@@ -480,7 +475,7 @@ struct LocalLibrary {
     }
 
     private func indexTrack(_ source: URL, relativePath: String?, folderName: String?, bookmark: Data?,
-                            relativeComponents: [String], fingerprints: ImportFingerprints,
+                            relativeComponents: [String],
                             filter: BackupImportFilter?) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
@@ -502,8 +497,6 @@ struct LocalLibrary {
                     let hash = try ImportFingerprints.digest(of: url)
                     if let filter, !filter.includes(size: values.fileSize ?? 0, path: relativePath ?? source.lastPathComponent,
                                                     digest: hash) { throw ImportError.notInBackup }
-                    if let size = values.fileSize { fingerprints.indexExisting(size: size, library: self) }
-                    guard !fingerprints.known.contains(hash) else { throw ImportError.duplicate }
                     let waveRoot = waveMP3.resolvingSymlinksInPath().pathComponents
                     let filePath = source.resolvingSymlinksInPath().pathComponents
                     let reference: AudioReference
@@ -575,31 +568,11 @@ struct LocalLibrary {
 
 private enum ImportError: LocalizedError {
     case unsupported
-    case duplicate
     case notInBackup
     var errorDescription: String? { "Format audio non pris en charge." }
 }
 
-private final class ImportFingerprints {
-    var known: Set<String>
-    private var legacyBySize: [Int: [LocalTrack]]
-    private(set) var recovered: [String: String] = [:]
-
-    init(existing: [LocalTrack]) {
-        known = Set(existing.compactMap(\.contentDigest))
-        legacyBySize = Dictionary(grouping: existing.filter { $0.contentDigest == nil }, by: \.size)
-    }
-
-    func indexExisting(size: Int, library: LocalLibrary) {
-        for track in legacyBySize.removeValue(forKey: size) ?? [] {
-            if let source = try? library.audioSource(track),
-               let hash = try? withExtendedLifetime(source, { try Self.digest(of: source.url) }) {
-                known.insert(hash)
-                recovered[track.id] = hash
-            }
-        }
-    }
-
+private enum ImportFingerprints {
     static func digest(of url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
