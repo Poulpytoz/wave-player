@@ -356,9 +356,10 @@ function Wave() {
   useEffect(() => {
     if (!state?.shuffle) setShuffleMode(-1);
   }, [state?.shuffle]);
-  const searchLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
-    (!state?.preferences.hideShortTracks || track.duration >= 30) && matchesSearch(track)),
-  [state?.tracks, state?.preferences.hideShortTracks, matchesSearch]);
+  const searchLibrary = useMemo(() => searchOpen && searching ? (state?.tracks ?? []).filter(track =>
+    (!state?.preferences.hideShortTracks || track.duration >= 30) && matchesSearch(track)) : [],
+  [searchOpen, searching, state?.tracks, state?.preferences.hideShortTracks, matchesSearch]);
+  const searchGroups = useMemo(() => groupTracks(searchLibrary), [searchLibrary]);
   const searchCategories = useMemo(() => {
     if (!searching || !['artist', 'albumArtist', 'album'].includes(searchScope)) return [];
     const field = searchScope as 'artist' | 'albumArtist' | 'album';
@@ -1010,7 +1011,7 @@ function Wave() {
           ))}</ul>
         </section>
       )}
-      {searching && <Library tracks={searchLibrary} {...groupTracks(searchLibrary)} playlists={[]} favorites={state.favorites}
+      {searching && <Library tracks={searchLibrary} {...searchGroups} playlists={[]} favorites={state.favorites}
         showSearch={false} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         views={emptyViews} favoriteOnly active="tracks" query="" currentTrackId={currentId ?? null}
         onActive={setView} onQuery={setQuery} onPlay={(track, queue) => {
