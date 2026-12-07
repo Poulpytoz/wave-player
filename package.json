@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --config vite.ios.config.ts",
     "build": "vite build --config vite.ios.config.ts",
-    "typecheck": "tsc -p ios/tsconfig.json --noEmit"
+    "typecheck": "tsc -p ios/tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^6.0.2",

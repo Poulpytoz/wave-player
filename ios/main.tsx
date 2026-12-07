@@ -7,10 +7,12 @@ import { formatTime } from '../src/lib/format';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../src/types/music';
 import { EqualizerPanel, type EqualizerSettings } from './EqualizerPanel';
 import { ListeningStatistics, type DailyListening } from './ListeningStatistics';
+import { mergeWaveState } from './bridgeState';
+import { matchTrack, searchText, type SearchScope } from './librarySearch';
 import '../src/styles.css';
 import './mobile.css';
 
-type Snapshot = {
+export type Snapshot = {
   rescanning?: boolean;
   restoringBackup?: boolean;
   backupStatus?: string;
@@ -43,7 +45,7 @@ type Snapshot = {
 };
 type LibraryUpdate = Pick<Snapshot, 'tracks' | 'favorites' | 'favoriteDates' | 'playlists' |
   'importedFolderNames' | 'searchHistory' | 'disliked'>;
-type PlaybackUpdate = Omit<Snapshot, keyof LibraryUpdate | 'queue' | 'listening'> & {
+export type PlaybackUpdate = Omit<Snapshot, keyof LibraryUpdate | 'queue' | 'listening'> & {
   library?: LibraryUpdate; queue?: string[]; listening?: Snapshot['listening'];
 };
 type PlaybackTimings = { title: string; opened?: number; started?: number; waveform?: number };
@@ -55,6 +57,7 @@ declare global {
     waveSeekComplete: (request: number, seconds: number) => void;
     waveStatistics: (daily: DailyListening) => void;
     waveSettingsBack: () => void;
+    waveDiagnostics: (contents: string) => void;
     wavePeaks: (result: { id: string; peaks?: number[] }) => void;
     wavePlayComplete: (request: number, started: boolean) => void;
     waveBatchProgress: (total: number, completed: number, failed: number) => void;
@@ -75,7 +78,6 @@ type CollectionId = (typeof collectionCards)[number]['id'];
 const searchScopes = [
   ['all', 'Tout'], ['title', 'Titres'], ['artist', 'Artistes'], ['albumArtist', 'Artistes de l’album'], ['album', 'Albums'], ['folder', 'Dossiers'],
 ] as const;
-type SearchScope = (typeof searchScopes)[number][0];
 const preferenceFields = [
   ['resumeHeadphones', 'Reprendre à la reconnexion du casque'],
   ['keepScreenOn', 'Laisser l’écran allumé'],
@@ -97,6 +99,7 @@ const settingsSections = [
   { id: 'lock', title: 'Écran de verrouillage', detail: 'Affichage de la pochette', icon: Lock },
   { id: 'backup', title: 'Stockage et sauvegarde', detail: 'Exporter ou restaurer la bibliothèque et les réglages', icon: Save },
   { id: 'performance', title: 'Performances', detail: 'Délais d’ouverture, de lecture et de waveform', icon: ChartNoAxesColumn },
+  { id: 'diagnostics', title: 'Diagnostic', detail: 'Exporter ou effacer le journal local', icon: Download },
   { id: 'statistics', title: 'Statistiques', detail: 'Temps d’écoute et titres les plus joués', icon: AudioLines },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]['id'];
@@ -175,10 +178,6 @@ function pointerPosition(event: PointerEvent<HTMLDivElement>, duration: number) 
   return width ? duration * Math.min(1, Math.max(0, (event.clientX - left) / width)) : 0;
 }
 
-function searchText(value: string) {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('fr');
-}
-
 function groupTracks(tracks: Track[]) {
   const albums = new Map<string, Album>();
   const artists = new Map<string, Artist & { albumIds: Set<string> }>();
@@ -213,6 +212,7 @@ function Wave() {
   const pendingSeek = useRef<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [diagnostics, setDiagnostics] = useState('');
   const [settingsSearch, setSettingsSearch] = useState<string | null>(null);
   const [equalizerOpen, setEqualizerOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
@@ -298,19 +298,7 @@ function Wave() {
   const wavePath = useMemo(() => peaks?.length ? waveformPath(peaks) : '', [peaks]);
   const searching = query.trim().length > 0;
   const searchTerms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
-  const matchesSearch = useCallback((track: Track) => {
-    const fields = {
-      title: track.title,
-      artist: track.artist,
-      albumArtist: track.albumArtist,
-      album: track.album,
-      folder: trackFolder(track).join(' '),
-    };
-    const text = searchText(searchScope === 'all'
-      ? `${Object.values(fields).join(' ')} ${track.relPath} ${track.genre.join(' ')}`
-      : fields[searchScope]);
-    return searchTerms.every(term => text.includes(term));
-  }, [searchScope, searchTerms]);
+  const matchesSearch = useCallback((track: Track) => matchTrack(track, searchTerms, searchScope), [searchScope, searchTerms]);
   const visibleLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
     (!state?.preferences.hideShortTracks || track.duration >= 30 || (folder !== null && track.id === currentId)) &&
     (!trackCategory || (trackCategory.field === 'album' ? albumKey(track) === trackCategory.value
@@ -405,18 +393,7 @@ function Wave() {
 
   useEffect(() => {
     window.waveState = (next) => {
-      setState(previous => {
-        if ('tracks' in next) return next;
-        const { library, queue, ...playback } = next;
-        const data = library ?? previous;
-        if (!data) return previous;
-        return {
-          ...playback, queue: queue ?? previous?.queue ?? [], tracks: data.tracks,
-          favorites: data.favorites, favoriteDates: data.favoriteDates, playlists: data.playlists,
-          importedFolderNames: data.importedFolderNames, listening: next.listening ?? previous?.listening ?? {},
-          searchHistory: data.searchHistory, disliked: data.disliked,
-        };
-      });
+      setState(previous => mergeWaveState(previous, next));
       if (next.openPlayer) setExpanded(true);
       setPosition(next.position);
     };
@@ -438,6 +415,7 @@ function Wave() {
       if (seekPointer.current === null) setSeekPreview(undefined);
     };
     window.waveStatistics = setDailyListening;
+    window.waveDiagnostics = setDiagnostics;
     window.wavePeaks = result => setWaveforms(previous => {
       const recent = new Map(previous);
       recent.delete(result.id);
@@ -980,6 +958,12 @@ function Wave() {
           <dt>Démarrage confirmé par iOS</dt><dd>{timings.started === undefined ? '—' : `${timings.started} ms`}</dd>
           <dt>Affichage de la waveform</dt><dd>{timings.waveform === undefined ? '—' : `${timings.waveform} ms`}</dd>
         </dl> : <p>Touche un morceau dans la bibliothèque pour mesurer les délais.</p>)}
+        {settingsSection === 'diagnostics' && <div className="offline-settings-actions">
+          <button type="button" onClick={() => send('readDiagnostics')}>Afficher le journal</button>
+          <button type="button" onClick={() => send('exportDiagnostics')}>Exporter le journal</button>
+          <button type="button" onClick={() => send('clearDiagnostics')}>Effacer le journal</button>
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto' }}>{diagnostics}</pre>
+        </div>}
         </div>}
       </section>}
       {state.message && <p role="status">{state.message}</p>}

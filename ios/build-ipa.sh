@@ -21,7 +21,7 @@ fi
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O \
   -sdk "$sdk" -target arm64-apple-ios16.0 \
-  -o "$app/WavePlayer" ios/LocalLibrary.swift ios/ReplayGain.swift ios/EqualizedAudioPlayer.swift ios/LocalPlayer.swift ios/WaveApp.swift
+  -o "$app/WavePlayer" ios/DiagnosticLog.swift ios/LocalLibrary.swift ios/ReplayGain.swift ios/EqualizedAudioPlayer.swift ios/LocalPlayer.swift ios/WaveApp.swift
 
 plutil -lint "$app/Info.plist"
 test "$(xcrun lipo -archs "$app/WavePlayer")" = "arm64"

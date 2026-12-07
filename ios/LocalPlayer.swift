@@ -100,6 +100,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             try library.save(state)
             lastSave = Date()
         } catch {
+            DiagnosticLog.shared.record("library.save.failed", error: error)
             message = "Impossible d’enregistrer la bibliothèque."
             changed?()
         }
@@ -884,6 +885,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             return true
         } catch {
             discardAudioPreparation()
+            DiagnosticLog.shared.record("playback.open.failed", error: error)
             message = "Lecture impossible pour « \(track.title) »."
             if track.referencedAudio == true { message += " Vérifie que le fichier d’origine est accessible dans Fichiers." }
             if commit {
@@ -1116,12 +1118,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         stopTimer()
         countedCurrentPlay = false
         listenedSeconds = 0
-        if !flag { message = "La lecture du morceau a été interrompue par une erreur audio." }
+        if !flag {
+            DiagnosticLog.shared.record("playback.decode.failed")
+            message = "La lecture du morceau a été interrompue par une erreur audio."
+        }
         persist()
         publish()
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        DiagnosticLog.shared.record("playback.decode.error", error: error)
         audioPlayerDidFinishPlaying(player, successfully: false)
     }
 
@@ -1260,11 +1266,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             switch type {
             case .began:
+                DiagnosticLog.shared.record("audio.interruption.began")
                 // iOS may have stopped the hardware before delivering this notification.
                 let wasPlaying = self.timer != nil
                 self.pause()
                 self.resumeAfterInterruption = wasPlaying
             case .ended:
+                DiagnosticLog.shared.record("audio.interruption.ended")
                 let options = AVAudioSession.InterruptionOptions(rawValue: values?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 if self.resumeAfterInterruption, options.contains(.shouldResume) { self.resume() }
                 self.resumeAfterInterruption = false
@@ -1276,6 +1284,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     @objc private func routeChanged(_ notification: Notification) {
         guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        DiagnosticLog.shared.record("audio.route.\(raw)")
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs

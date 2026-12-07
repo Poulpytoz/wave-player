@@ -4,7 +4,7 @@ Wave Player is an offline iPhone music player. React and TypeScript render in WK
 
 ## Windows development
 
-Install Node.js 24 and run `npm ci`, `npm run typecheck`, `npm run build`. `npm run dev` starts the iOS UI preview with Vite; native operations require the iPhone app and are unavailable in a normal browser. No Mac is needed locally.
+Install Node.js 24 and run `npm ci`, `npm run test`, `npm run typecheck`, `npm run build`. `npm run dev` starts the iOS UI preview with Vite; native operations require the iPhone app and are unavailable in a normal browser. No Mac is needed locally.
 
 ## IPA
 
@@ -18,4 +18,8 @@ Use the app's local import and backup/restore controls. Export the library and r
 
 Run `npm ci`, `npm run typecheck`, `npm run build`; trigger the GitHub Actions IPA workflow on the development branch when available. On iPhone, update the existing app, launch in airplane mode, play local tracks, import a folder, inspect artwork and waveforms, add a favorite, export a backup and relaunch to verify persistence. Collect build logs and reproduce any failure before changing library or playback code.
 
-The repository currently has no automated test script or native diagnostic export. Those belong to a later phase. Existing untracked NAS data, documentation and Docker files in a local checkout are intentionally left untouched; exclude them when staging an iOS-only commit.
+The TypeScript tests cover search, sorting and differential bridge updates. GitHub Actions also compiles and runs a macOS Foundation test of the bounded diagnostic log. These checks do not replace testing the native library and playback on an iPhone.
+
+In **Paramètres → Diagnostic**, use Afficher, Exporter or Effacer le journal. The journal is stored locally with a size limit and records event categories, error domain/code, app version and selected timings. It is not sent to a server and does not include source MP3 paths. Export it when reporting an import, playback or WebView failure.
+
+Existing untracked NAS data, documentation and Docker files in a local checkout are intentionally left untouched; exclude them when staging an iOS-only commit.

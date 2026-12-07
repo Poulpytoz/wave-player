@@ -28,10 +28,14 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+        DiagnosticLog.shared.record("app.launch version=\(version) build=\(build)")
         let window = UIWindow(frame: UIScreen.main.bounds)
         do {
             window.rootViewController = WaveController(player: try LocalPlayer(library: LocalLibrary()))
         } catch {
+            DiagnosticLog.shared.record("library.open.failed", error: error)
             let controller = UIViewController()
             let label = UILabel()
             label.text = "Impossible d’ouvrir la bibliothèque Wave. Fermez puis rouvrez l’application."
@@ -152,6 +156,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        DiagnosticLog.shared.record("webview.process.terminated")
         ready = false
         sentLibrary = nil
         sentQueue = nil
@@ -209,6 +214,13 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "exportPreferences": exportPreferences()
         case "importPreferences": importPreferences()
         case "exportLibrary": exportBackup(player.libraryBackup(), filename: "WavePlayer-Bibliotheque.json")
+        case "exportDiagnostics": exportDiagnostics()
+        case "readDiagnostics": sendDiagnostics()
+        case "clearDiagnostics":
+            DiagnosticLog.shared.clear()
+            sendDiagnostics()
+            backupStatus = "Journal de diagnostic effacé."
+            sendState()
         case "excludeWaveBackup":
             do {
                 try player.library.setBackupExcluded(data["enabled"] as? Bool == true)
@@ -228,6 +240,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "saveSearch", "removeSearch", "clearSearch":
             player.updateSearchHistory(data["query"] as? String ?? "", action: action)
         case "play":
+            let playRequestedAt = Date()
             manualSelection = nil
             if let request = data["request"] as? Int {
                 selectionRequest = request
@@ -249,6 +262,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                         started = false
                     }
                     if started && self.deliveredWaveformId != id { self.loadWaveform(id) }
+                    DiagnosticLog.shared.record(started ? "playback.started" : "playback.failed",
+                        milliseconds: Int(Date().timeIntervalSince(playRequestedAt) * 1000))
                     self.web.evaluateJavaScript("window.wavePlayComplete?.(\(request), \(started))")
                 }
             } else if player.play(id, in: data["queue"] as? [String] ?? [], preserveOrder: data["preserveOrder"] as? Bool == true),
@@ -348,6 +363,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             return
         }
         let token = UUID()
+        let waveformStartedAt = Date()
         manualSelection = token
         player.prepareSelection(id) { [weak self] prepared in
             guard let self, self.manualSelection == token else { return }
@@ -469,6 +485,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 guard let self, self.ready, self.waveformRequest?.token == token else { return }
                 self.waveformRequest = nil
                 let result = WaveformResult(id: id, peaks: peaks)
+                if self.requestedWaveformId == id {
+                    DiagnosticLog.shared.record(peaks == nil ? "waveform.failed" : "waveform.ready",
+                        milliseconds: Int(Date().timeIntervalSince(waveformStartedAt) * 1000))
+                }
                 self.importedWaveforms.remove(id)
                 if self.requestedWaveformId == id || self.player.upcomingTrackId == id {
                     self.recentWaveforms.removeAll { $0.id == id }
@@ -481,7 +501,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 let batchAdvanced = self.pendingWaveformIds.remove(id) != nil
                 if batchAdvanced {
                     self.waveformBatch?.completed += 1
-                    if peaks == nil { self.waveformBatch?.failed += 1 }
+                    if peaks == nil {
+                        self.waveformBatch?.failed += 1
+                        DiagnosticLog.shared.record("waveform.failed")
+                    }
                 }
                 self.prepareUpcomingWaveform()
                 if batchAdvanced { self.sendWaveformBatch() }
@@ -527,6 +550,26 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private func exportPreferences() {
         exportBackup(PreferencesBackup(version: 1, settings: player.preferences, equalizer: player.equalizer),
             filename: "WavePlayer-Reglages.json")
+    }
+
+    private func exportDiagnostics() {
+        guard presentedViewController == nil else { return }
+        guard let url = DiagnosticLog.shared.export() else {
+            showPreferencesNotice("Aucun journal de diagnostic disponible.")
+            return
+        }
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = view
+        share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
+        present(share, animated: true)
+    }
+
+    private func sendDiagnostics() {
+        let contents = DiagnosticLog.shared.recent()
+        guard let data = try? JSONEncoder().encode(contents),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.waveDiagnostics?.(\(json))", completionHandler: nil)
     }
 
     private func exportBackup<T: Encodable>(_ backup: T, filename: String) {
@@ -639,6 +682,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                     }
                 }
                 self.backupStatus = settings != nil ? "Réglages importés." : (failure ?? "Fichier de sauvegarde Wave Player invalide ou incompatible.")
+                if settings == nil { DiagnosticLog.shared.record("backup.read.failed") }
                 self.sendState()
                 self.importAudio([])
             }
@@ -717,6 +761,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil, completion: @escaping () -> Void) {
+        let started = Date()
+        DiagnosticLog.shared.record("import.started")
         importing = true
         sendState()
         let library = player.library
@@ -738,6 +784,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             }
             let previouslySaved = saved
             let failures = result.failures + saveFailures
+            DiagnosticLog.shared.record(failures.isEmpty ? "import.completed" : "import.completed.with-errors",
+                milliseconds: Int(Date().timeIntervalSince(started) * 1000))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.importing = false
