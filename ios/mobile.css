@@ -312,8 +312,8 @@ body { overflow: auto; }
 .offline-wave button:disabled { opacity: .43; }
 .offline-wave .offline-header { min-height: 60px; padding: 4px 0 10px; }
 .offline-wave .library h2, .offline-wave .offline-imported-folders-title { letter-spacing: -.025em; }
-.offline-wave .track-row { margin: 3px 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 14px; }
-.offline-wave .track-row.current { border-color: #8eddd536; background: #8eddd51c; box-shadow: none; }
+.offline-wave .track-row { margin: 0; padding: 5px 6px; border: 0; border-bottom: 1px solid var(--wave-line); border-radius: 0; }
+.offline-wave .track-row.current { background: #8eddd51c; box-shadow: none; }
 .offline-wave .track-row.current .track-copy strong { color: #b9fff0; }
 .offline-library-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 7px 2px; }
 .offline-library-heading strong { font-size: 19px; letter-spacing: -.035em; }

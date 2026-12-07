@@ -392,7 +392,7 @@ export const Library = memo(function Library({
                 </span>
                 <span className="track-copy">
                   <strong>{track.title}</strong>
-                  <small>{track.artist} • {track.album} • {track.libraryFolderName}</small>
+                  <small>{track.artist}</small>
                   {active === 'most-played' && <small className="listening-count">{listeningStats[track.id]?.playCount ?? 0} écoute{(listeningStats[track.id]?.playCount ?? 0) > 1 ? 's' : ''}</small>}
                 </span>
               </button>
