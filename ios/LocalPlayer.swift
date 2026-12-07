@@ -300,9 +300,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 !assigned.contains(candidate.id) &&
                 (entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest)
             }
-            let original = byId[entry.id].filter { !assigned.contains($0.id) }
+            let original = byId[entry.id].flatMap { assigned.contains($0.id) ? nil : $0 }
             let pathMatch = compatible.count == 1 ? compatible.first : nil
-            let digestMatches = entry.digest.flatMap { byDigest[$0] }?.map(\.1).filter { !assigned.contains($0.id) } ?? []
+            let digestMatches = (entry.digest.flatMap { byDigest[$0] } ?? [])
+                .map { $0.1 }.filter { !assigned.contains($0.id) }
             let track = original ?? pathMatch ?? (digestMatches.count == 1 ? digestMatches.first : nil)
             guard let track else { continue }
             matches[entry.id] = track.id
