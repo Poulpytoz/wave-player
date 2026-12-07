@@ -4,6 +4,7 @@ import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track
 import { formatTime } from '../lib/format';
 import { sortTracks, type SortKey } from '../lib/sortTracks';
 import { TRACK_ROW_HEIGHT, virtualRange } from '../lib/virtualRange';
+import { albumIdentity, filterAlbums, indexAlbums } from '../lib/albumIndex';
 
 export type LibraryView = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favorites' | 'smart' | 'most-played';
 
@@ -99,6 +100,7 @@ export const Library = memo(function Library({
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
   const albumsById = useMemo(() => new Map(albums.map((album) => [album.id, album])), [albums]);
+  const albumsByIdentity = useMemo(() => indexAlbums(albums), [albums]);
   const [openCollection, setOpenCollection] = useState<OpenCollection | null>(null);
   const [folderFilter, setFolderFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
@@ -153,7 +155,7 @@ export const Library = memo(function Library({
     filteredTracks.forEach((track) => {
       const current = counts.get(track.artist) ?? { trackCount: 0, albumIds: new Set<string>() };
       current.trackCount += 1;
-      const albumId = albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id;
+      const albumId = albumsByIdentity.get(albumIdentity(track.albumArtist, track.album))?.id;
       if (albumId) current.albumIds.add(albumId);
       counts.set(track.artist, current);
     });
@@ -165,10 +167,10 @@ export const Library = memo(function Library({
         albumCount: counts.get(artist.name)?.albumIds.size ?? artist.albumCount
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [albums, artists, filteredTracks]);
+  }, [albumsByIdentity, artists, filteredTracks]);
 
   const visibleAlbums = useMemo(
-    () => albums.filter((album) => filteredTracks.some((track) => track.album === album.title && track.albumArtist === album.artist)),
+    () => filterAlbums(albums, filteredTracks),
     [albums, filteredTracks]
   );
 
@@ -268,7 +270,7 @@ export const Library = memo(function Library({
     const artistTracks = sortedTracks.filter((track) => track.artist === artist.name || track.albumArtist === artist.name);
     const albumIds = [...new Set(
       artistTracks
-        .map((track) => albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id)
+        .map((track) => albumsByIdentity.get(albumIdentity(track.albumArtist, track.album))?.id)
         .filter((id): id is string => Boolean(id))
     )];
     openPlaylist({
