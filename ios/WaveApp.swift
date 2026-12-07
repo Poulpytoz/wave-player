@@ -363,7 +363,6 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             return
         }
         let token = UUID()
-        let waveformStartedAt = Date()
         manualSelection = token
         player.prepareSelection(id) { [weak self] prepared in
             guard let self, self.manualSelection == token else { return }
@@ -473,6 +472,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         guard waveformRequest?.id != id, let track = player.state.tracks.first(where: { $0.id == id }) else { return }
         waveformQueue.cancelAllOperations()
         let token = UUID()
+        let waveformStartedAt = Date()
         waveformRequest = (id, token, background)
         let library = player.library
         let operation = BlockOperation()
