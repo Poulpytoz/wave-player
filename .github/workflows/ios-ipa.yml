@@ -56,10 +56,9 @@ jobs:
       contents: write
     steps:
       - name: Download verified IPA
-        uses: actions/download-artifact@v5
-        with:
-          name: WavePlayer-iOS
-          path: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name WavePlayer-iOS --dir release
 
       - name: Publish direct IPA download
         shell: bash
