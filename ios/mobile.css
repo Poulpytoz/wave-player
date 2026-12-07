@@ -311,17 +311,6 @@ body { overflow: auto; }
 }
 .offline-wave button:disabled { opacity: .43; }
 .offline-wave .offline-header { min-height: 60px; padding: 4px 0 10px; }
-.offline-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.offline-brand-mark { display: grid; place-items: center; width: 43px; height: 43px; flex: none;
-  border: 1px solid #a7fff154; border-radius: 15px; color: #b7fff2;
-  background: linear-gradient(145deg, #34627a, #1b3c58 55%, #294060);
-  box-shadow: inset 0 1px #ffffff42, 0 7px 20px #0005; }
-.offline-brand small { display: block; color: var(--wave-accent); font-size: 9px; font-weight: 750; letter-spacing: .15em; }
-.offline-brand h1 { margin-top: 2px; font-size: clamp(21px, 6vw, 27px); font-weight: 750; letter-spacing: -.045em; }
-.offline-wave > .offline-header .offline-folder-nav { gap: 5px; }
-.offline-wave > .offline-header .offline-folder-nav button { display: grid; place-items: center; width: 43px; height: 43px; padding: 0;
-  border: 1px solid var(--wave-line); border-radius: 15px; background: #ffffff0b; color: #d7e8f4; }
-.offline-wave > .offline-header .offline-folder-nav button:active { background: #8eddd527; }
 .offline-wave .library h2, .offline-wave .offline-imported-folders-title { letter-spacing: -.025em; }
 .offline-wave .track-row { margin: 3px 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 14px; }
 .offline-wave .track-row.current { border-color: #8eddd536; background: #8eddd51c; box-shadow: none; }
@@ -348,7 +337,7 @@ body { overflow: auto; }
 .offline-mini-details small { color: var(--wave-text-muted); }
 .offline-mini-progress progress::-webkit-progress-value { background: var(--wave-accent); }
 .offline-player-shortcuts { gap: 2px; padding-top: 5px; border-color: var(--wave-line); }
-.offline-player-shortcuts button { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 3px;
+.offline-player-shortcuts button { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 3px;
   min-height: 53px; padding: 3px 1px; border-radius: 12px; color: #bbcbd9; font-size: 10px; font-weight: 600; white-space: nowrap; }
 .offline-player-shortcuts button svg { color: var(--wave-accent); }
 .offline-player-shortcuts button:active { background: #ffffff13; }
@@ -375,9 +364,8 @@ body { overflow: auto; }
 .offline-settings-menu li:nth-child(3n) .offline-collection-icon { color: #b8f1d8; background: #315846; }
 .offline-settings-page .offline-settings { border-color: var(--wave-line); background: #1c2b3d; }
 .offline-settings-page .offline-settings > label + label { border-color: var(--wave-line); }
+.offline-settings-page .offline-settings .offline-statistics { padding: 0; border: 0; background: transparent; }
 .offline-wave input[type=range], .offline-wave input[type=checkbox] { accent-color: var(--wave-accent); }
 @media (max-width: 370px) {
-  .offline-brand small { font-size: 8px; }
-  .offline-wave > .offline-header .offline-folder-nav button { width: 39px; height: 39px; }
-  .offline-player-shortcuts button { font-size: 9px; }
+  .offline-player-shortcuts button { font-size: 9px; letter-spacing: -.02em; }
 }

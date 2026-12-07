@@ -92,11 +92,12 @@ const settingsSections = [
   { id: 'waveform', title: 'Visualisation', detail: 'Génération des waveforms manquantes', icon: AudioLines },
   { id: 'backdrop', title: 'Arrière-plan', detail: 'Pochette estompée dans le lecteur', icon: LayoutGrid },
   { id: 'covers', title: 'Pochettes', detail: 'Ajouter une image aux titres sans pochette', icon: Image },
-  { id: 'library', title: 'Collection', detail: 'Dossiers musicaux, tags et statistiques d’écoute', icon: FolderTree },
+  { id: 'library', title: 'Collection', detail: 'Dossiers musicaux et tags', icon: FolderTree },
   { id: 'headphones', title: 'Casque / Bluetooth', detail: 'Reprise à la reconnexion du casque', icon: Headphones },
   { id: 'lock', title: 'Écran de verrouillage', detail: 'Affichage de la pochette', icon: Lock },
   { id: 'backup', title: 'Stockage et sauvegarde', detail: 'Exporter ou restaurer la bibliothèque et les réglages', icon: Save },
   { id: 'performance', title: 'Performances', detail: 'Délais d’ouverture, de lecture et de waveform', icon: ChartNoAxesColumn },
+  { id: 'statistics', title: 'Statistiques', detail: 'Temps d’écoute et titres les plus joués', icon: AudioLines },
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]['id'];
 const preferenceSections: Record<PreferenceKey, SettingsSection> = {
@@ -220,7 +221,6 @@ function Wave() {
   const [folderOptionsOpen, setFolderOptionsOpen] = useState(false);
   const [collectionPage, setCollectionPage] = useState<'menu' | 'genres' | null>(null);
   const [shuffleOpen, setShuffleOpen] = useState(false);
-  const [statisticsOpen, setStatisticsOpen] = useState(false);
   const [dailyListening, setDailyListening] = useState<DailyListening>();
   const [loopStart, setLoopStart] = useState<{ trackId: string; seconds: number }>();
   const searchInput = useRef<HTMLInputElement>(null);
@@ -447,11 +447,11 @@ function Wave() {
   }, []);
 
   useEffect(() => {
-    if (!statisticsOpen) return;
+    if (!settingsOpen || settingsSection !== 'statistics') return;
     send('statistics');
     const timer = window.setInterval(() => { if (!document.hidden) send('statistics'); }, 10000);
     return () => window.clearInterval(timer);
-  }, [statisticsOpen]);
+  }, [settingsOpen, settingsSection]);
 
   useEffect(() => {
     seekPointer.current = null;
@@ -778,24 +778,6 @@ function Wave() {
 
   return (
     <main className="offline-wave offline-wave-has-player">
-      <header className="offline-header">
-        <div className="offline-brand"><span className="offline-brand-mark" aria-hidden="true"><AudioLines size={22} strokeWidth={2.2} /></span>
-          <div><small>VOTRE MUSIQUE, PARTOUT</small><h1>Wave Player</h1></div></div>
-        <div className="offline-folder-nav">
-          <button aria-label="Ouvrir la recherche" onClick={openSearch}><Search size={20} /></button>
-          <button aria-label="Statistiques" aria-expanded={statisticsOpen} onClick={() => {
-            setStatisticsOpen(!statisticsOpen);
-            setSettingsOpen(false);
-          }}><AudioLines size={20} /></button>
-          <button aria-label="Réglages" aria-expanded={settingsOpen} onClick={() => {
-            setSettingsOpen(true);
-            setSettingsSection(null);
-            setSettingsSearch(null);
-            setStatisticsOpen(false);
-          }}><Settings size={20} /></button>
-        </div>
-      </header>
-      {statisticsOpen && <ListeningStatistics daily={dailyListening} tracks={tracksById} />}
       {equalizerOpen && <section className="offline-search-page offline-equalizer-page" aria-label="Réglages audio">
         <header className="offline-header">
           <button type="button" onClick={() => setEqualizerOpen(false)}>‹ Retour</button><h1>Égaliseur</h1>
@@ -882,6 +864,7 @@ function Wave() {
               </button></li>)}
           </ul>
         </> : <div className="offline-settings">
+        {settingsSection === 'statistics' && <ListeningStatistics daily={dailyListening} tracks={tracksById} />}
         {state.message && state.message !== state.backupStatus && <p role="status">{state.message}</p>}
         {state.backupStatus && <p role="status">{state.backupStatus}</p>}
         {settingsSection === 'audio' && <details className="offline-equalizer-settings">
@@ -1398,6 +1381,11 @@ function Wave() {
             </button>
             <button type="button" aria-label="Rechercher depuis le lecteur" onClick={openSearch}><Search size={17} /> Rechercher</button>
             <button type="button" disabled={!current} onClick={openQueue}><ListMusic size={17} /> À suivre</button>
+            <button type="button" aria-label="Ouvrir les paramètres" aria-expanded={settingsOpen} onClick={() => {
+              setSettingsOpen(true);
+              setSettingsSection(null);
+              setSettingsSearch(null);
+            }}><Settings size={18} /> Paramètres</button>
           </nav>}
         </footer>
     </main>
