@@ -54,6 +54,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Download verified IPA
         env:
