@@ -1067,199 +1067,335 @@ function Wave() {
           {folder.map((part, index) => <button key={index} type="button"
             aria-current={index === folder.length - 1 ? 'location' : undefined}
             onClick={() => setFolder(folder.slice(0, index + 1))}>{part}</button>)}
-          <button type="button" className="ofgm|ã[h‘éì¶»§q«^wÛËšYOHİ]Kœ]Y]YVÚ[™^Kˆ]˜XÚÈHİ]K˜XÚÜË™š\œİ
-Ú\™NˆÈ	šYOHİ]Kœ]Y]YVÚ[™^HJH[ÙHÈ™]\›ˆBˆ]™[XZ[š[™ÈHİ]ÛÚ[™Ë™\˜][ÛˆHİ]ÛÚ[™Ë˜İ\œ™[[YBˆ]\˜][ÛˆHZ[ŠÛÛ™šYİ\™Y\˜][Û‹Z[Šİ]ÛÚ[™Ë™\˜][Û‹[˜ÛÛZ[™Ë™\˜][ÛŠHÈŠBˆİX\™™[XZ[š[™ÈˆŒK™[XZ[š[™ÈH\˜][Ûˆ[ÙHÈ™]\›ˆBˆÈHÜ›ÜÜÙ˜YJœ›ÛNˆİ]ÛÚ[™ËÎˆ[˜ÛÛZ[™Ë˜XÚÎˆ˜XÚË[™^ˆ[™^\˜][Ûˆ™[XZ[š[™ÊBˆB‚ˆš]˜]H[˜ÈX[X[[\
-È[™^ˆ[
-HOˆ›ÛÛÂˆİX\™İ]Kœ]Y]YKš[™XÙ\Ë˜ÛÛZ[œÊ[™^
-H[ÙHÈ™]\›ˆ˜[ÙHBˆ]İ\H[™^OHİ]Kš[™^Èˆ
-İ]K›Û™Õ˜XÚÔÜÚ][ÛœÏÖÜİ]Kœ]Y]YVÚ[™^WHÏÈ
-BˆİX\™™Y™\™[˜Ù\Ë›X[X[Ü›ÜÜÙ˜YHOHYKY\]X[^™\‹™[˜X›Y^Z[™Ëˆ[™^OHİ]Kš[™^]İ]ÛÚ[™ÈH]Y[Ëˆ]˜XÚÈHİ]K˜XÚÜË™š\œİ
-Ú\™NˆÈ	šYOHİ]Kœ]Y]YVÚ[™^HJH[ÙHÈ™]\›ˆ[\
-Îˆ[™^İ\]ˆİ\
-HBˆİÜÜ›ÜÜÙ˜YJ
-BˆØ[˜Ù[ØÚY[Y]Y[Ê
-Bˆ]™\\™YHÙ[XİY™\\˜][ÛË˜]Y[ÈÏÈ
-]Y[Ô™\\˜][ÛËšYOH˜XÚËšYÈ™\\™Y]Y[Èˆš[
-BˆİX\™][˜ÛÛZ[™ÈH™\\™YÏÈ
-OÈXœ˜\K›XZÙP]Y[Ô^Y\Š˜XÚÊJH[ÙHÈ™]\›ˆ[\
-Îˆ[™^İ\]ˆİ\
-HBˆ]\˜][ÛˆHZ[ŠŒÍKİ]ÛÚ[™Ë™\˜][ÛˆHİ]ÛÚ[™Ë˜İ\œ™[[YK
-[˜ÛÛZ[™Ë™\˜][ÛˆHİ\
-HÈŠBˆİX\™\˜][ÛˆˆŒKÜ›ÜÜÙ˜YJœ›ÛNˆİ]ÛÚ[™ËÎˆ[˜ÛÛZ[™Ë˜XÚÎˆ˜XÚË[™^ˆ[™^\˜][Ûˆ\˜][Û‹İ\]ˆİ\
-Bˆ[ÙHÈ™]\›ˆ[\
-Îˆ[™^İ\]ˆİ\
-HBˆ™]\›ˆYBˆB‚ˆš]˜]H[˜ÈÜ›ÜÜÙ˜YJœ›ÛHİ]ÛÚ[™ÎˆU]Y[Ô^Y\‹È[˜ÛÛZ[™ÎˆU]Y[Ô^Y\‹ˆ˜XÚÎˆØØ[˜XÚË[™^ˆ[\˜][ÛˆİX›Kİ\]ˆİX›HH
-HOˆ›ÛÛÂˆ\ØØ\™]Y[Ô™\\˜][ÛŠ
-Bˆ[˜ÛÛZ[™Ë™[YØ]HHÙ[‚ˆ[˜ÛÛZ[™Ë˜İ\œ™[[YHHİ\]ˆ[˜ÛÛZ[™Ë›Û[YHHˆİX\™[˜ÛÛZ[™Ëœ^J
-H[ÙHÈ™]\›ˆ˜[ÙHBˆ™[Y[X™\“Û™Õ˜XÚÔÜÚ][ÛŠ
-BˆÙYÛY[ÛÜHš[ˆ˜Y[™Ğ]Y[ÈHİ]ÛÚ[™Âˆ]Y[ÈH[˜ÛÛZ[™Âˆİ]ÛÚ[™ËœÙ]›Û[YJ˜YQ\˜][Ûˆ\˜][ÛŠBˆ[˜ÛÛZ[™ËœÙ]›Û[YJ^X˜XÚÕ›Û[YJ›Üˆ˜XÚÊK˜YQ\˜][Ûˆ\˜][ÛŠBˆ][Y\ˆH[Y\Š[YR[\˜[ˆ\˜][Û‹™\X]Îˆ˜[ÙJHÈİÙXZÈÙ[—HÈ[ˆÙ[ËœİÜÜ›ÜÜÙ˜YJ
-HBˆ˜YQ[™[Y\ˆH[Y\‚ˆ[“ÛÜ›XZ[‹˜Y
-[Y\‹›Ü“[ÙNˆ˜ÛÛ[[ÛŠBˆİ]Kš[™^H[™^ˆİ]KœÜÚ][ÛˆHİ\]ˆÛİ[Yİ\œ™[^HH˜[ÙBˆ\İ[™YÙXÛÛ™ÈHˆ™]š[İ\ÕXÚÈH]J
-Bˆ\ÛÜšÈHØY\ÛÜšÊ˜XÚÊBˆ\œÚ\İ
+          <button type="button" className="offline-folder-more" aria-label="Options du dossier" aria-expanded={folderOptionsOpen}
+            onClick={() => setFolderOptionsOpen(!folderOptionsOpen)}>â‹®</button>
+        </nav>
+        {folderOptionsOpen && <div className="offline-folder-nav">
+          <button type="button" onClick={() => setFoldersOpen(true)}>Tous les dossiers</button>
+          {folders.subtree.length > 0 && <>
+          <button onClick={() => playFolder(false)}><Play size={16} /> Lire le dossier</button>
+          <button onClick={() => playFolder(true)}><Shuffle size={16} /> MÃ©langer le dossier</button>
+          {folders.children.length > 0 && <button onClick={() => playGroups(folders.subtree, 'folder')}>MÃ©langer par dossier</button>}
+          </>}
+        </div>}
+        {folders.children.map(([name, count]) => (
+          <button type="button" className="offline-folder-row" key={name} onClick={() => setFolder([...folder, name])}>
+            <Folder size={18} /> <span>{name}</span> <small>{count} {count === 1 ? 'titre' : 'titres'}</small>
+          </button>
+        ))}
+        {!folders.children.length && !folders.tracks.length && <p>Aucun dossier importÃ©.</p>}
+      </section>}
+      {playlistSelection && <section className="offline-playlist-selection" ref={playlistSelectionPanel} aria-label="Ajouter la sÃ©lection Ã  une playlist">
+        <strong>{playlistSelection.length} titres Ã  ajouter</strong>
+        <PlaylistAddForm playlists={state.playlists} onCancel={() => setPlaylistSelection(undefined)}
+          onAdd={(playlistId, name) => {
+            send('addSelectionToPlaylist', { ids: playlistSelection, playlistId, name });
+            setPlaylistSelection(undefined);
+          }} />
+      </section>}
+      {homeList && <div className="offline-library-heading"><strong>Tous les morceaux</strong>
+        <small>{visibleLibrary.length} {visibleLibrary.length === 1 ? 'titre' : 'titres'}</small></div>}
+      {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList])}
+        {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
+        showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
+        showFilters={!homeList && (!folder || folderOptionsOpen)} showFolderFilter={!folder}
+        showTrackTools={!folder || folderOptionsOpen} showEmptyState={!homeList}
+        views={homeList || folder || collection ? emptyViews : views} preservePlaylistOrder preserveTrackOrder={collection !== null} allowReverseOrder={!homeList}
+        active={collection === 'favorites' || collection === 'most-played' ? collection : folder || collection ? 'tracks' : view}
+        query="" favoriteOnly currentTrackId={currentId ?? null} onActive={setView} onQuery={setQuery}
+        onPlay={playTrack} onFavorite={favoriteTrack} onPlayNext={queueNext}
+        onAddSelection={homeList ? undefined : queueSelection} onPlaylistSelection={setPlaylistSelection}
+        onDeleteSelection={deleteSelection} onAddToQueue={queueTrack} />}
+      {!folder && !collection && view === 'playlists' && state.playlists.length > 0 && (
+        <details className="offline-playlist-manager">
+          <summary>GÃ©rer les playlists</summary>
+          <select aria-label="Playlist Ã  modifier" value={managedPlaylistId} onChange={event => {
+            const id = event.target.value;
+            setManagedPlaylistId(id);
+            setRenamePlaylist(state.playlists.find(playlist => playlist.id === id)?.name ?? '');
+            setConfirmPlaylistDelete(false);
+          }}>
+            <option value="">Choisir une playlist</option>
+            {state.playlists.map(playlist => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
+          </select>
+          {managedPlaylist && <>
+            <form className="offline-playlist" onSubmit={event => {
+              event.preventDefault();
+              send('editPlaylist', { id: managedPlaylist.id, operation: 'rename', name: renamePlaylist });
+            }}>
+              <input aria-label="Nouveau nom" maxLength={100} value={renamePlaylist}
+                onChange={event => setRenamePlaylist(event.target.value)} />
+              <button type="submit" disabled={!renamePlaylist.trim()}>Renommer</button>
+            </form>
+            <ol>
+              {managedPlaylist.trackIds.map((id, entry) => {
+                const title = tracksById.get(id)?.title ?? 'Titre indisponible';
+                const edit = (operation: string, destination?: number) => send('editPlaylist', {
+                  id: managedPlaylist.id, operation, trackId: id, entry, ...(destination === undefined ? {} : { destination }),
+                });
+                return <li className="offline-queue-row" key={entry}>
+                  <span>{title}</span>
+                  <div>
+                    <button disabled={entry === 0} aria-label={`Remonter ${title}`}
+                      onClick={() => edit('moveTrack', entry - 1)}><ArrowUp size={16} /></button>
+                    <button disabled={entry === managedPlaylist.trackIds.length - 1} aria-label={`Descendre ${title}`}
+                      onClick={() => edit('moveTrack', entry + 1)}><ArrowDown size={16} /></button>
+                    <button aria-label={`Retirer ${title} de la playlist`}
+                      onClick={() => edit('removeTrack')}><X size={16} /></button>
+                  </div>
+                </li>;
+              })}
+            </ol>
+            {confirmPlaylistDelete ? <div className="offline-folder-nav">
+              <button onClick={() => setConfirmPlaylistDelete(false)}>Annuler</button>
+              <button onClick={() => {
+                send('editPlaylist', { id: managedPlaylist.id, operation: 'delete' });
+                setManagedPlaylistId('');
+                setConfirmPlaylistDelete(false);
+              }}>Confirmer la suppression de la playlist</button>
+            </div> : <button onClick={() => setConfirmPlaylistDelete(true)}>Supprimer la playlist</button>}
+          </>}
+        </details>
+      )}
+      {!folder && !collection && view === 'playlists' && state.queue.length > 0 && (
+        <form className="offline-playlist" onSubmit={(event) => {
+          event.preventDefault();
+          if (!playlistName.trim()) return;
+          send('savePlaylist', { name: playlistName.trim() });
+          setPlaylistName('');
+        }}>
+          <input aria-label="Nom de la playlist" placeholder="Nom de la playlist" value={playlistName}
+            maxLength={100} onChange={(event) => setPlaylistName(event.target.value)} />
+          <button type="submit">Enregistrer la file</button>
+        </form>
+      )}
+        <footer ref={playerPanel} className={current && expanded ? 'offline-player offline-player-expanded' : 'offline-player'}
+          onClick={event => {
+            if (current && !expanded && event.target === event.currentTarget) setExpanded(true);
+          }}>
+          {current ? <>
+          {expanded && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
+            {outgoingTrack?.coverUrl && <img className="offline-track-backdrop-out" src={outgoingTrack.coverUrl} alt="" draggable={false} />}
+            {current.coverUrl && <img key={current.id} className={outgoingTrack ? 'offline-track-backdrop-in' : undefined}
+              src={current.coverUrl} alt="" draggable={false} />}
+          </div>}
+          {expanded && <button className="offline-dismiss-accessible" type="button" onClick={() => dismissPlayer()}>RÃ©duire le lecteur</button>}
+          <div className={expanded ? 'offline-player-scroll' : undefined}>
+          {expanded && <div className="offline-swipe-surface" onPointerDown={startGesture} onPointerMove={moveGesture}
+            onPointerUp={finishGesture} onPointerCancel={resetGesture} onLostPointerCapture={resetGesture}>
+            {(outgoingTrack ? [outgoingTrack, current] : [current]).map(track => {
+              const outgoing = track.id !== current.id;
+              return <div key={`${track.id}-${outgoing}`} aria-hidden={outgoing || undefined}
+                className={`${outgoing ? 'offline-track-exit' : outgoingTrack ? 'offline-track-enter' : ''} offline-track-slide-${trackTransition?.direction ?? 'left'}`}>
+            {track.coverUrl
+              ? <img className="offline-player-cover" alt="" draggable={false} src={track.coverUrl} />
+              : <div className="offline-cover-empty" aria-hidden="true"><AudioLines size={70} strokeWidth={1.2} /></div>}
+            <div className="offline-player-title">
+              <strong>{track.title}</strong><small>{track.artist}</small>
+            </div>
+            </div>;
+            })}
+          </div>}
+          {!expanded && <button type="button" className="offline-current offline-mini-progress" aria-label="Ouvrir le lecteur"
+            onClick={() => setExpanded(true)}>
+            <span className="offline-mini-cover" aria-hidden="true">
+              {current.coverUrl ? <img src={current.coverUrl} alt="" draggable={false} /> : <AudioLines size={21} />}
+            </span>
+            <span className="offline-mini-details">
+              <strong>{current.title}</strong>
+              <small>{current.artist}</small>
+            </span>
+            <ChevronUp size={18} aria-hidden="true" />
+            <progress aria-label="Progression du morceau" max={current.duration || 1} value={displayPosition} />
+          </button>}
+          {expanded && <div className="offline-player-options">
+            <button aria-pressed={state.favorites.includes(current.id)} aria-label="Favori"
+              onClick={() => send('favorite', { id: current.id, favorite: !state.favorites.includes(current.id) })}><Heart size={20} /></button>
+            <button aria-pressed={state.disliked.includes(current.id)} aria-label="Je nâ€™aime pas ce titre"
+              onClick={() => send('dislike', { id: current.id, enabled: !state.disliked.includes(current.id) })}><ThumbsDown size={18} /></button>
+            <button aria-pressed={state.shuffle} aria-label={`AlÃ©atoire : ${state.shuffle && shuffleMode >= 0 ? shuffleChoices[shuffleMode]?.label : 'dÃ©sactivÃ©'}. Changer de mode`}
+              onClick={cycleShuffle}>
+              <Shuffle size={18} /> {state.shuffle && shuffleMode >= 0 ? `AlÃ©atoire Â· ${shuffleChoices[shuffleMode]?.label}` : 'AlÃ©atoire'}
+            </button>
+            <button aria-pressed={state.repeatMode !== 'off'} onClick={() => {
+              const next = repeatModes[(repeatModes.indexOf(state.repeatMode) + 1) % repeatModes.length];
+              send('repeat', { mode: next });
+            }}>â†» {repeatLabels[state.repeatMode] ?? 'RÃ©pÃ©ter'}</button>
+            <button type="button" className="offline-info-trigger" aria-label="Informations et playlists" aria-expanded={infoOpen}
+              onClick={() => setInfoOpen(true)}><MoreVertical size={20} /></button>
+          </div>}
+          {expanded && <div className="offline-progress">
+            <div className="offline-progress-time">
+              <span>{formatTime(displayPosition)}</span>
+            </div>
+            <div className={peaks ? 'offline-seek offline-seek-wave' : 'offline-seek offline-seek-loading'}
+              onPointerDown={event => {
+                if (!peaks || !event.isPrimary || event.button !== 0) return;
+                event.preventDefault();
+                seekPointer.current = event.pointerId;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
+              }}
+              onPointerMove={event => {
+                if (seekPointer.current === event.pointerId) {
+                  setSeekPreview({ id: current.id, seconds: pointerPosition(event, current.duration) });
+                }
+              }}
+              onPointerUp={event => {
+                if (seekPointer.current !== event.pointerId) return;
+                seekPointer.current = null;
+                seekTo(pointerPosition(event, current.duration));
+              }}
+              onLostPointerCapture={event => {
+                if (seekPointer.current !== event.pointerId) return;
+                seekPointer.current = null;
+                setSeekPreview(undefined);
+              }}>
+              {expanded && wavePath && <svg className="offline-waveform" viewBox="0 0 480 96" preserveAspectRatio="none" aria-hidden="true">
+                <defs><clipPath id="offline-wave-played"><rect width={waveProgress} height="96" /></clipPath></defs>
+                <path d={wavePath} fill="#526284" />
+                <path d={wavePath} fill="#b7d1ff" clipPath="url(#offline-wave-played)" />
+                <line x1={waveProgress} x2={waveProgress} y1="0" y2="96" vectorEffect="non-scaling-stroke" stroke="#b7d1ff" />
+              </svg>}
+              {expanded && peaks && current.duration > 0 && <div className="offline-wave-marks" aria-hidden="true">
+                {state.segmentLoop && <span className="offline-loop-range" style={{
+                  left: `${state.segmentLoop.start / current.duration * 100}%`,
+                  width: `${(state.segmentLoop.end - state.segmentLoop.start) / current.duration * 100}%`,
+                }} />}
+                {bookmarks.map(mark => <i key={mark.id} style={{ left: `${mark.seconds / current.duration * 100}%` }} />)}
+              </div>}
+              <input aria-label="Position de lecture" aria-valuetext={formatTime(displayPosition)} type="range"
+                min={0} max={current.duration} step={0.1} value={Math.min(displayPosition, current.duration)}
+                onChange={event => seekTo(Number(event.target.value))} />
+            </div>
+            <div className="offline-progress-time offline-progress-end">
+              <span>{formatTime(current.duration)}</span>
+            </div>
+          </div>}
+          {transport(expanded)}
+          {expanded && <label className="offline-volume"><Volume2 size={19} aria-hidden="true" />
+            <span className="offline-sr-only">Volume de Wave Player</span>
+            <input type="range" min="0" max="100" step="1" aria-label="Volume de Wave Player"
+              value={Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))}
+              onChange={event => setVolumeDraft(Number(event.target.value) / 100)} />
+            <output>{Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))} %</output>
+          </label>}
+          {expanded && !pendingPlay && state.message.startsWith('Lecture impossible') && <p role="status">{state.message}</p>}
+          {expanded && !peaks && <small className="offline-waveform-status" role="status">
+            {waveform?.id === current.id ? 'Waveform indisponible pour ce fichier.' : 'Analyse de la waveformâ€¦'}
+          </small>}
+          {expanded && <section className="offline-bookmarks" aria-label="Signets et boucle">
+            <div className="offline-settings-actions">
+              <button onClick={() => send('bookmark', { seconds: displayPosition })}>ï¼‹ Signet</button>
+              <button aria-pressed={!!state.segmentLoop} onClick={() => {
+                if (state.segmentLoop) { send('clearLoop'); setLoopStart(undefined); return; }
+                if (start === undefined) { setLoopStart({ trackId: current.id, seconds: displayPosition }); return; }
+                if (Math.abs(displayPosition - start) >= 1) {
+                  send('segmentLoop', { start: Math.min(start, displayPosition), end: Math.max(start, displayPosition) });
+                }
+              }} disabled={!state.segmentLoop && start !== undefined && Math.abs(displayPosition - start) < 1}>
+                {state.segmentLoop ? 'ArrÃªter la boucle' : start === undefined ? 'DÃ©but de boucle' : 'Fin de boucle'}
+              </button>
+              {!state.segmentLoop && start !== undefined && <button onClick={() => setLoopStart(undefined)}>Annuler</button>}
+            </div>
+            {bookmarks.length > 0 && <details><summary>Signets ({bookmarks.length})</summary><ul>{bookmarks.map(mark => (
+              <li key={mark.id}>
+                <button onClick={() => send('seek', { position: mark.seconds })}>{formatTime(mark.seconds)}</button>
+                <button aria-label={`Supprimer le signet Ã  ${formatTime(mark.seconds)}`}
+                  onClick={() => send('removeBookmark', { id: mark.id })}><X size={16} /></button>
+              </li>
+            ))}</ul></details>}
+          </section>}
+          {expanded && infoOpen && <section key={current.id} className="offline-track-info offline-info-sheet" aria-label="Informations et playlists">
+            <header><h2>Informations et playlists</h2><button type="button" aria-label="Fermer les informations" onClick={() => setInfoOpen(false)}><X size={20} /></button></header>
+            <button type="button" className="offline-change-cover" onClick={() => send('changeCover', { id: current.id })}>
+              Choisir une pochette
+            </button>
+            <dl>
+              <dt>Artiste</dt><dd><button onClick={() => openCategory({ field: 'artist', value: current.artist, label: current.artist })}>{current.artist}</button></dd>
+              <dt>Album</dt><dd><button onClick={() => openCategory({ field: 'album', value: albumKey(current), label: current.album })}>{current.album}</button></dd>
+              <dt>Genre</dt><dd>{current.genre.length ? current.genre.map(genre => <button key={genre}
+                onClick={() => openCategory({ field: 'genre', value: genre, label: genre })}>{genre}</button>) : 'Non renseignÃ©'}</dd>
+              <dt>Dossier</dt><dd><button onClick={() => openCategory(undefined, trackFolder(current))}>{trackFolder(current).slice(-1)[0]}</button></dd>
+              <dt>Fichier</dt><dd>{current.relPath}</dd>
+            </dl>
+            <details className="offline-track-tags">
+              <summary>Modifier les infos dans Wave Player</summary>
+              <form key={JSON.stringify([current.id, current.title, current.artist, current.album, current.albumArtist, current.genre])}
+                onSubmit={event => {
+                  event.preventDefault();
+                  const data = Object.fromEntries(new FormData(event.currentTarget));
+                  send('editTrack', { id: current.id, ...data });
+                }}>
+                {trackFields.map(([key, title]) => <label key={key}>
+                  <span>{title}</span>
+                  <input name={key} defaultValue={key === 'genre' ? current.genre.join(', ') : current[key]}
+                    required={key === 'title'} maxLength={key === 'genre' ? 500 : 250} />
+                </label>)}
+                <button type="submit">Enregistrer les infos</button>
+              </form>
+            </details>
+            <PlaylistAddForm playlists={state.playlists}
+              onAdd={(playlistId, name) => send('addToPlaylist', { id: current.id, playlistId, name })} />
+          </section>}
+          {queueOpen && <section ref={queuePanel} className="offline-queue-page offline-search-page" aria-label="File d'attente">
+            <header className="offline-header"><button type="button" onClick={() => setQueueOpen(false)}>â€¹ Retour</button>
+              <h1>Ã€ suivre ({nextTracks.length})</h1></header>
+            {!nextTracks.length && <p>La file d'attente est vide.</p>}
+            <ol>{nextTracks.map((id, index) => {
+              const queueIndex = state.index + 1 + index;
+              const title = tracksById.get(id)?.title;
+              return <li className={queueDrop === queueIndex ? 'offline-queue-row offline-queue-drop' : 'offline-queue-row'}
+                data-queue-index={queueIndex} key={queueIndex}>
+                <button onClick={() => { send('jump', { index: queueIndex }); setQueueOpen(false); }}>{title}</button>
+                <div>
+                  <button type="button" className="offline-queue-grip" aria-label={`Glisser ${title}`}
+                    onPointerDown={event => {
+                      if (!event.isPrimary || event.button !== 0) return;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      queueDrag.current = { pointer: event.pointerId, index: queueIndex, id };
+                    }}
+                    onPointerMove={dragQueue} onPointerUp={event => endQueueDrag(event, true)}
+                    onPointerCancel={event => endQueueDrag(event, false)}
+                    onLostPointerCapture={event => endQueueDrag(event, false)}><GripVertical size={16} /></button>
+                  <button disabled={index === 0} aria-label={`Lire ensuite : ${title}`}
+                    onClick={() => send('editQueue', { id, index: queueIndex, destination: state.index + 1 })}>Ensuite</button>
+                  <button disabled={index === 0} aria-label={`Remonter ${title}`}
+                    onClick={() => send('editQueue', { id, index: queueIndex, destination: queueIndex - 1 })}><ArrowUp size={16} /></button>
+                  <button disabled={index === nextTracks.length - 1} aria-label={`Descendre ${title}`}
+                    onClick={() => send('editQueue', { id, index: queueIndex, destination: queueIndex + 1 })}><ArrowDown size={16} /></button>
+                  <button aria-label={`Retirer ${title} de la file`}
+                    onClick={() => send('editQueue', { id, index: queueIndex })}><X size={16} /></button>
+                </div>
+              </li>;
+            })}</ol>
+          </section>}
+          </div>
+          </> : <>
+            <div className="offline-mini-progress offline-mini-empty" aria-hidden="true">
+              <span className="offline-mini-cover"><AudioLines size={21} /></span>
+              <progress max={1} value={0} />
+            </div>
+            {transport(false)}
+          </>}
+          {(!expanded || !current) && <nav className="offline-player-shortcuts" aria-label="Raccourcis du lecteur">
+            <button type="button" aria-expanded={collectionPage !== null} onClick={() => setCollectionPage('menu')}>
+              <LayoutGrid size={17} /> Collection
+            </button>
+            <button type="button" aria-label="Ouvrir lâ€™Ã©galiseur" aria-expanded={equalizerOpen} onClick={() => setEqualizerOpen(true)}>
+              <ChartNoAxesColumn size={20} aria-hidden="true" /><span>Ã‰galiseur</span>
+            </button>
+            <button type="button" aria-label="Rechercher depuis le lecteur" aria-expanded={searchOpen} onClick={openSearch}><Search size={17} /> Rechercher</button>
+            <button type="button" disabled={!current} aria-expanded={expanded && queueOpen} onClick={openQueue}><ListMusic size={17} /> Ã€ suivre</button>
+            <button type="button" aria-label="Ouvrir les paramÃ¨tres" aria-expanded={settingsOpen} onClick={() => {
+              setSettingsOpen(true);
+              setSettingsSection(null);
+              setSettingsSearch(null);
+            }}><Settings size={18} /> ParamÃ¨tres</button>
+          </nav>}
+        </footer>
+    </main>
+  );
+}
 
-BˆX›\Ú
-
-Bˆ™]\›ˆYBˆB‚ˆš]˜]H[˜ÈİÜÜ›ÜÜÙ˜YJ
-HÂˆ˜YQ[™[Y\Ëš[˜[Y]J
-Bˆ˜YQ[™[Y\ˆHš[ˆİX\™]İ]ÛÚ[™ÈH˜Y[™Ğ]Y[È[ÙHÈ™]\›ˆBˆ˜Y[™Ğ]Y[ÈHš[ˆİ]ÛÚ[™ËœİÜ
-
-BˆYˆ]˜XÚÈHİ\œ™[È]Y[ÏËœÙ]›Û[YJ^X˜XÚÕ›Û[YJ›Üˆ˜XÚÊK˜YQ\˜][Ûˆ
-HBˆB‚ˆš]˜]H˜\ˆ[İÜÑØ\\ÜÎˆ›ÛÛÂˆ™Y™\™[˜Ù\Ë™Ø\\ÜÈOHYH	‰ˆ
-™Y™\™[˜Ù\Ë˜Ü›ÜÜÙ˜YTÙXÛÛ™ÈÏÈ
-HOH	‰‚ˆY\]X[^™\‹™[˜X›Y	‰ˆÙYÛY[ÛÜOHš[	‰ˆİ]Kœ™\X][ÙHOH›Û™Hˆ	‰ˆİ]Kœ™\X][ÙHOHœİÜ‚ˆB‚ˆš]˜]H[˜ÈØÚY[QØ\\ÜÒY”™XYJ
-HÂˆİX\™[İÜÑØ\\ÜËØÚY[Y]Y[ÈOHš[]İ]ÛÚ[™ÈH]Y[Ë][˜ÛÛZ[™ÈH™\\™Y]Y[Ëˆ][™^H\ÛÛZ[™Ò[™^[™^OHİ]Kš[™^ˆ]Y[Ô™\\˜][ÛËšYOHİ]Kœ]Y]YVÚ[™^Kˆ]˜XÚÈHİ]K˜XÚÜË™š\œİ
-Ú\™NˆÈ	šYOHİ]Kœ]Y]YVÚ[™^HJH[ÙHÈ™]\›ˆBˆ]™[XZ[š[™ÈHİ]ÛÚ[™Ë™\˜][ÛˆHİ]ÛÚ[™Ë˜İ\œ™[[YBˆİX\™™[XZ[š[™ÈHŒ‹™[XZ[š[™ÈHKŒH[ÙHÈ™]\›ˆBˆ[˜ÛÛZ[™Ë™[YØ]HHÙ[‚ˆ[˜ÛÛZ[™Ë›Û[YHH^X˜XÚÕ›Û[YJ›Üˆ˜XÚÊBˆ[˜ÛÛZ[™Ë˜İ\œ™[[YHHˆ™\\™Y]Y[ÈHš[ˆYˆ[˜ÛÛZ[™Ëœ^J][YNˆİ]ÛÚ[™Ë™]šXÙPİ\œ™[[YH
-È™[XZ[š[™ÊHÂˆØÚY[Y]Y[ÈH
-˜XÚËšY[˜ÛÛZ[™ÊBˆBˆB‚ˆš]˜]H[˜ÈØ[˜Ù[ØÚY[Y]Y[Ê
-HÂˆİX\™]ØÚY[YHØÚY[Y]Y[È[ÙHÈ™]\›ˆBˆØÚY[Y]Y[ÈHš[ˆØÚY[Yœ^Y\‹œİÜ
-
-Bˆ\ØØ\™]Y[Ô™\\˜][ÛŠ
-BˆB‚ˆš]˜]H[˜È›Û[İTØÚY[Y]Y[Ê
-HOˆ›ÛÛÂˆİX\™]ØÚY[YHØÚY[Y]Y[Ë][™^H\ÛÛZ[™Ò[™^ˆİ]Kœ]Y]YVÚ[™^HOHØÚY[YšY[İÜÑØ\\ÜÈ[ÙHÈ™]\›ˆ˜[ÙHBˆØÚY[Y]Y[ÈHš[ˆ\ØØ\™]Y[Ô™\\˜][ÛŠ
-Bˆ]Y[ÈHØÚY[Yœ^Y\‚ˆİ]Kš[™^H[™^ˆİ]KœÜÚ][ÛˆHØÚY[Yœ^Y\‹˜İ\œ™[[YBˆÛİ[Yİ\œ™[^HH˜[ÙBˆ\İ[™YÙXÛÛ™ÈHˆYˆ]˜XÚÈHİ\œ™[È\ÛÜšÈHØY\ÛÜšÊ˜XÚÊHBˆİ\[Y\Š
-Bˆ\œÚ\İ
-
-BˆX›\Ú
-
-Bˆ™]\›ˆYBˆB‚ˆš]˜]H[˜È\ØØ\™]Y[Ô™\\˜][ÛŠ
-HÂˆ]Y[Ô™\\˜][ÛˆHš[ˆ™\\™Y]Y[ÈHš[ˆB‚ˆš]˜]H[˜È™\\™U\ÛÛZ[™Ğ]Y[Ê
-HÂˆİX\™^Z[™ËY\]X[^™\‹™[˜X›Y]YH\ÛÛZ[™Õ˜XÚÒYˆ]˜XÚÈHİ]K˜XÚÜË™š\œİ
-Ú\™NˆÈ	šYOHYJH[ÙHÂˆ\ØØ\™]Y[Ô™\\˜][ÛŠ
-Bˆ™]\›‚ˆBˆİX\™]Y[Ô™\\˜][ÛËšYOHY[ÙHÈ™]\›ˆBˆ]ÚÙ[ˆHURQ
-
-Bˆ]Y[Ô™\\˜][ÛˆH
-YÚÙ[ŠBˆ™\\™Y]Y[ÈHš[ˆ]Xœ˜\HHÙ[‹›Xœ˜\Bˆ]Y[Ô™\\˜][Û”]Y]YK˜\Ş[˜ÈÈİÙXZÈÙ[—H[‚ˆ]]Ü™[X\Ù\ÛÛÂˆ]^Y\ˆHOÈXœ˜\K›XZÙP]Y[Ô^Y\Š˜XÚÊBˆ][XYÙHH˜XÚË˜Ûİ™\•\›OHš[Èš[ˆRR[XYÙJÛÛ[ÓÙ‘š[NˆXœ˜\K˜Ûİ™\•T“
-Y
-Kœ]
-Bˆ\Ü]Ú]Y]YK›XZ[‹˜\Ş[˜ÈÈİÙXZÈÙ[—H[‚ˆİX\™]Ù[‹Ù[‹˜]Y[Ô™\\˜][ÛËÚÙ[ˆOHÚÙ[‹Ù[‹œ^Z[™ËˆÙ[‹\ÛÛZ[™Õ˜XÚÒYOHY]^Y\ˆ[ÙHÈ™]\›ˆBˆYˆ][XYÙHÈÙ[‹œ™\\™Y\ÛÜšÈH
-Y[XYÙJHBˆYˆ^Y\‹œ™\\™UÔ^J
-HÈÙ[‹œ™\\™Y]Y[ÈH^Y\ˆBˆBˆBˆBˆB‚ˆ[˜È]\ÙJ
-HÂˆİÜÜ›ÜÜÙ˜YJ
-BˆØ[˜Ù[ØÚY[Y]Y[Ê
-Bˆ\ØÛÛ›™XİYXYÛ™\Ëœ™[[İ™P[
-
-Bˆ™\İ[YPY\’[\œ\[ÛˆH˜[ÙBˆ]Y[ÏËœ]\ÙJ
-BˆYˆ]\]X[^™Y]Y[ÈÈ\]X[^™Y]Y[ËœİÜ
-]ˆ\]X[^™Y]Y[ËœÜÚ][ÛŠHBˆİÜ[Y\Š
-Bˆ\œÚ\İ
-
-BˆX›\Ú
-
-BˆB‚ˆ\ØØ\™X›T™\İ[ˆ[˜ÈÙYZÊÈÙXÛÛ™ÎˆİX›JHOˆ›ÛÛÂˆİX\™ÙXÛÛ™Ëš\Ñš[š]K]İ\œ™[[ÙHÈ™]\›ˆ˜[ÙHBˆİÜÜ›ÜÜÙ˜YJ
-BˆØ[˜Ù[ØÚY[Y]Y[Ê
-Bˆİ]KœÜÚ][ÛˆHX^
-Z[ŠÙXÛÛ™Ëİ\œ™[™\˜][ÛŠJBˆ]Y[ÏË˜İ\œ™[[YHHİ]KœÜÚ][Û‚ˆYˆ]^Y\ˆH\]X[^™Y]Y[ÈÂˆYˆ^Y\‹œ^Z[™Ëİ]KœÜÚ][Ûˆ^Y\‹™\˜][ÛˆÂˆÈÈH^Y\‹œ^Jœ›ÛNˆİ]KœÜÚ][ÛŠHBˆØ]ÚÈ^Y\‹œİÜ
-]ˆİ]KœÜÚ][ÛŠNÈİÜ[Y\Š
-HBˆH[ÙHÂˆ^Y\‹œİÜ
-]ˆİ]KœÜÚ][ÛŠBˆİÜ[Y\Š
-BˆBˆBˆ\œÚ\İ
-
-BˆX›\Ú
-
-Bˆ™]\›ˆYBˆB‚ˆ\ØØ\™X›T™\İ[ˆ[˜È™]š[İ\Ê
-HOˆ›ÛÛÂˆİX\™İ]Kš[™^ˆİ]Kœ]Y]YKš[™XÙ\Ë˜ÛÛZ[œÊİ]Kš[™^
-H[ÙHÈ™]\›ˆ˜[ÙHBˆ™]\›ˆX[X[[\
-Îˆİ]Kš[™^HJBˆB‚ˆ[˜È]Y[Ô^Y\‘Yš[š\Ú^Z[™ÊÈ^Y\ˆU]Y[Ô^Y\‹İXØÙ\ÜÙ[H›YÎˆ›ÛÛ
-HÂˆYˆ^Y\ˆOOHØÚY[Y]Y[ÏËœ^Y\ˆÂˆØ[˜Ù[ØÚY[Y]Y[Ê
-Bˆ™]\›‚ˆBˆYˆ^Y\ˆOOH˜Y[™Ğ]Y[ÈÂˆİÜÜ›ÜÜÙ˜YJ
-Bˆ™]\›‚ˆBˆİX\™^Y\ˆOOH]Y[È[ÙHÈ™]\›ˆBˆš[š\Ú˜XÚÊİXØÙ\ÜÎˆ›YÊBˆB‚ˆš]˜]H[˜Èš[š\Ú˜XÚÊİXØÙ\ÜÈ›YÎˆ›ÛÛ
-HÂˆİÜÜ›ÜÜÙ˜YJ
-BˆYˆ›YË›Û[İTØÚY[Y]Y[Ê
-HÈ™]\›ˆBˆØ[˜Ù[ØÚY[Y]Y[Ê
-BˆYˆ›YÈÂˆYˆ]˜XÚÈHİ\œ™[Èİ]K›Û™Õ˜XÚÔÜÚ][ÛœÏËœ™[[İ™U˜[YJ›Ü’Ù^Nˆ˜XÚËšY
-HBˆYˆ]ÛÜHÙYÛY[ÛÜÈÙYZÊÛÜœİ\
-NÈ™\İ[YJ
-NÈ™]\›ˆBˆYˆİ]Kœ™\X][ÙHOH›Û™HˆÈ[\
-Îˆİ]Kš[™^
-NÈ™]\›ˆBˆYˆİ]Kœ™\X][ÙHOHœİÜ‹]\ÛÛZ[™Ò[™^È[\
-Îˆ\ÛÛZ[™Ò[™^
-NÈ™]\›ˆBˆBˆ]Y[ÈHš[ˆ\]X[^™Y]Y[ÈHš[ˆİ]KœÜÚ][ÛˆHˆİÜ[Y\Š
-BˆÛİ[Yİ\œ™[^HH˜[ÙBˆ\İ[™YÙXÛÛ™ÈHˆYˆY›YÈÈY\ÜØYÙHH“HXİ\™HH[Ü˜ÙX]HH0ê]0êH[\œ›Û\YH\ˆ[™H\œ™]\ˆ]Y[ËˆˆBˆ\œÚ\İ
-
-BˆX›\Ú
-
-BˆB‚ˆ[˜È]Y[Ô^Y\‘XÛÙQ\œ›Ü‘YØØİ\ŠÈ^Y\ˆU]Y[Ô^Y\‹\œ›Üˆ\œ›ÜÊHÂˆ]Y[Ô^Y\‘Yš[š\Ú^Z[™Ê^Y\‹İXØÙ\ÜÙ[Nˆ˜[ÙJBˆB‚ˆš]˜]H[˜Èİ\[Y\Š
-HÂˆİÜ[Y\Š
-Bˆ™]š[İ\ÕXÚÈH]J
-Bˆ]™^H[Y\Š[YR[\˜[ˆÙYÛY[ÛÜOHš[ÈHˆŒK™\X]ÎˆYJHÈİÙXZÈÙ[—HÈ[‚ˆİX\™]Ù[‹Ù[‹œ^Z[™È[ÙHÈ™]\›ˆBˆÙ[‹œ™XÛÜ™\İ[š[™Ê
-BˆYˆ]ÛÜHÙ[‹œÙYÛY[ÛÜÙ[‹œÜÚ][ÛˆHÛÜ™[™ÂˆÙ[‹œÙYZÊÛÜœİ\
-BˆH[ÙHYˆÙ[‹œÙYÛY[ÛÜOHš[ÂˆÙ[‹œØÚY[QØ\\ÜÒY”™XYJ
-BˆÙ[‹˜™YÚ[Ü›ÜÜÙ˜YRY”™XYJ
-BˆBˆYˆ]J
-K[YR[\˜[Ú[˜ÙJÙ[‹›\İØ]™JHHHÈÙ[‹œ\œÚ\İ
-
-HBˆÙ[‹œ›ÙÜ™\ÜÏÊÙ[‹œÜÚ][ÛŠBˆBˆ[Y\ˆH™^ˆ[“ÛÜ›XZ[‹˜Y
-™^›Ü“[ÙNˆ˜ÛÛ[[ÛŠBˆB‚ˆš]˜]H[˜È™XÛÜ™\İ[š[™Ê
-HÂˆİX\™]˜XÚÈHİ\œ™[[ÙHÈ™]\›ˆBˆ]›İÈH]J
-Bˆ][\ÙYHZ[ŠKX^
-›İË[YR[\˜[Ú[˜ÙJ™]š[İ\ÕXÚÊJJBˆ™]š[İ\ÕXÚÈH›İÂˆ\İ[™YÙXÛÛ™È
-ÏH[\ÙYˆ˜\ˆİ]ÈHİ]K›\İ[š[™ÏÖİ˜XÚËšYHÏÈØØ[\İ[š[™Ôİ]Ê˜XÚÒYˆ˜XÚËšYˆ^PÛİ[ˆ\İ^YY]ˆˆ‹İ[ÙXÛÛ™Îˆ
-Bˆİ]Ëİ[ÙXÛÛ™È
-ÏH[\ÙYˆ]œ˜Xİ[ÛˆHİX›J™Y™\™[˜Ù\Ë˜Ûİ[YY\”\˜Ù[ÏÈL
-HÈLˆ]™XXÚY™\ÚÛHXÛİ[Yİ\œ™[^H	‰ˆ\İ[™YÙXÛÛ™ÈHX^
-K˜XÚË™\˜][Ûˆ
-ˆœ˜Xİ[ÛŠBˆYˆ™XXÚY™\ÚÛÂˆÛİ[Yİ\œ™[^HHYBˆİ]Ëœ^PÛİ[
-ÏHBˆİ]Ë›\İ^YY]HTÓÎŒQ]Q›Ü›X]\Š
-Kœİš[™Êœ›ÛNˆ›İÊBˆBˆYˆİ]K›\İ[š[™ÈOHš[Èİ]K›\İ[š[™ÈHÎ—HBˆİ]K›\İ[š[™ÏÖİ˜XÚËšYHHİ]ÂˆYˆ[\ÙYˆÈ™XÛÜ™Z[S\İ[š[™Ê˜XÚËšY]ˆ›İËÙXÛÛ™Îˆ[\ÙYÛİ[Yˆ™XXÚY™\ÚÛ
-HBˆYˆ™XXÚY™\ÚÛÂˆ\œÚ\İ
-
-BˆÚ[™ÙYÊ
-BˆBˆB‚ˆš]˜]H[˜È™XÛÜ™Z[S\İ[š[™ÊÈYˆİš[™Ë]]Nˆ]KÙXÛÛ™ÎˆİX›KÛİ[Yˆ›ÛÛ
-HÂˆ]Ø[[™\ˆHØ[[™\ŠY[YšY\ˆ™Ü™YÛÜšX[ŠBˆ[˜È^RÙ^JÈ]Nˆ]JHOˆİš[™ÈÂˆ]\ÈHØ[[™\‹™]PÛÛ\Û™[ÊËYX\‹›[Û™^WKœ›ÛNˆ]JBˆ™]\›ˆİš[™Ê›Ü›X]ˆ‰LIL™IL™‹\ËYX\ˆÏÈ\Ë›[ÛÏÈ\Ë™^HÏÈ
-BˆBˆ]^HH^RÙ^J]JBˆYˆ\İİ]\İXÜÑ^HOH^HÂˆ\İİ]\İXÜÑ^HH^BˆYˆ]İ]Ù™ˆHØ[[™\‹™]JPY[™Îˆ™^K˜[YNˆLKÎˆ]JHÂˆ]š\œİ^HH^RÙ^Jİ]Ù™ŠBˆİ]K™Z[S\İ[š[™ÈHİ]K™Z[S\İ[š[™ÏË™š[\ˆÈ	šÙ^HHš\œİ^HBˆBˆBˆYˆİ]K™Z[S\İ[š[™ÈOHš[Èİ]K™Z[S\İ[š[™ÈHÎ—HBˆ˜\ˆİ]ÈHİ]K™Z[S\İ[š[™ÏÖÙ^WOÖÚYHÏÈZ[S\İ[š[™Ê
-Bˆİ]ËœÙXÛÛ™È
-ÏHÙXÛÛ™ÂˆYˆÛİ[YÈİ]Ëœ^\È
-ÏHHBˆİ]K™Z[S\İ[š[™ÏÖÙ^KY˜][ˆÎ—WVÚYHHİ]ÂˆB‚ˆš]˜]H[˜ÈİÜ[Y\Š
-HÂˆ[Y\Ëš[˜[Y]J
-Bˆ[Y\ˆHš[ˆB‚ˆš]˜]H[˜ÈX›\Ú
-
-HÂˆYˆ]ØÚY[Y]Y[ËØÚY[Y]Y[ËšYOH\ÛÛZ[™Õ˜XÚÒYX[İÜÑØ\\ÜÈÂˆØ[˜Ù[ØÚY[Y]Y[Ê
-BˆBˆ™\\™U\ÛÛZ[™Ğ]Y[Ê
-Bˆ]ÛÛ[X[™ÈHT™[[İPÛÛ[X[™Ù[\‹œÚ\™Y
-
-Bˆ]\Õ˜XÚÈHİ\œ™[OHš[ˆÛÛ[X[™Ëœ^PÛÛ[X[™š\Ñ[˜X›YH\Õ˜XÚÂˆÛÛ[X[™Ëœ]\ÙPÛÛ[X[™š\Ñ[˜X›YH\Õ˜XÚÂˆÛÛ[X[™ËÙÙÛT^T]\ÙPÛÛ[X[™š\Ñ[˜X›YH\Õ˜XÚÂˆÛÛ[X[™Ë˜Ú[™ÙT^X˜XÚÔÜÚ][ÛÛÛ[X[™š\Ñ[˜X›YH\Õ˜XÚÂˆÛÛ[X[™Ëœ™]š[İ\Õ˜XÚĞÛÛ[X[™š\Ñ[˜X›YH\Õ˜XÚÂˆÛÛ[X[™Ë›™^˜XÚĞÛÛ[X[™š\Ñ[˜X›YHØ[Y˜[˜ÙBˆİX\™]˜XÚÈHİ\œ™[[ÙHÂˆT›İÔ^Z[™Ò[™›ĞÙ[\‹™Y˜][
-
-K››İÔ^Z[™Ò[™›ÈHš[ˆÚ[™ÙYÊ
-Bˆ™]\›‚ˆBˆ˜\ˆ[™›ÎˆÔİš[™Îˆ[WHHÂˆTYYXR][T›Ü\U]Nˆ˜XÚË]KTYYXR][T›Ü\P\\İˆ˜XÚË˜\\İˆT›İÔ^Z[™Ò[™›Ô›Ü\Q^\›˜[ÛÛ[Y[YšY\ˆ˜XÚËšYˆTYYXR][T›Ü\P[[U]Nˆ˜XÚË˜[[KTYYXR][T›Ü\T^X˜XÚÑ\˜][Ûˆ˜XÚË™\˜][Û‹ˆT›İÔ^Z[™Ò[™›Ô›Ü\Q[\ÙY^X˜XÚÕ[YNˆÜÚ][Û‹T›İÔ^Z[™Ò[™›Ô›Ü\T^X˜XÚÔ˜]Nˆ^Z[™ÈÈHˆˆT›İÔ^Z[™Ò[™›Ô›Ü\T^X˜XÚÔ]Y]YR[™^ˆİ]Kš[™^T›İÔ^Z[™Ò[™›Ô›Ü\T^X˜XÚÔ]Y]YPÛİ[ˆİ]Kœ]Y]YK˜Ûİ[ˆBˆYˆ™Y™\™[˜Ù\Ë›ØÚÔØÜ™Y[\ÛÜšË]\ÛÜšÈÈ[™›ÖÓTYYXR][T›Ü\P\ÛÜš×HH\ÛÜšÈBˆT›İÔ^Z[™Ò[™›ĞÙ[\‹™Y˜][
-
-K››İÔ^Z[™Ò[™›ÈH[™›ÂˆÚ[™ÙYÊ
-BˆB‚ˆš]˜]H[˜ÈÛÛ™šYİ\™PÛÛ[X[™Ê
-HÂˆ]ÛÛ[X[™ÈHT™[[İPÛÛ[X[™Ù[\‹œÚ\™Y
-
-BˆÛÛ[X[™ËœÚÚ\›ÜØ\™ÛÛ[X[™š\Ñ[˜X›YH˜[ÙBˆÛÛ[X[™ËœÚÚ\˜XÚİØ\™ÛÛ[X[™š\Ñ[˜X›YH˜[ÙBˆÛÛ[X[™ËœÙYZÑ›ÜØ\™ÛÛ[X[™š\Ñ[˜X›YH˜[ÙBˆÛÛ[X[™ËœÙYZĞ˜XÚİØ\™ÛÛ[X[™š\Ñ[˜X›YH˜[ÙBˆ[˜Èš[™
-ÈÛÛ[X[™ˆT™[[İPÛÛ[X[™È^Xİ]Nˆ\ØØ\[™È
-ØØ[^Y\ŠHOˆ›ÛÛ
-HÂˆÛÛ[X[™˜Y\™Ù]ÈİÙXZÈÙ[—HÈ[‚ˆİX\™]Ù[ˆ[ÙHÈ™]\›ˆ˜ÛÛ[X[™˜Z[YBˆ]İXØÙ\ÜÈH™XYš\ÓXZ[•™XYÈ^Xİ]JÙ[ŠHˆ\Ü]Ú]Y]YK›XZ[‹œŞ[˜ÈÈ^Xİ]JÙ[ŠHBˆ™]\›ˆİXØÙ\ÜÈÈœİXØÙ\ÜÈˆ˜ÛÛ[X[™˜Z[YˆBˆBˆš[™
-ÛÛ[X[™Ëœ^PÛÛ[X[™
-HÈ	œ^Z[™È	œ™\İ[YJ
-HBˆš[™
-ÛÛ[X[™Ëœ]\ÙPÛÛ[X[™
-HÈ	œ]\ÙJ
-NÈ™]\›ˆYHBˆš[™
-ÛÛ[X[™ËÙÙÛT^T]\ÙPÛÛ[X[™
-HÈ^Y\ˆ[‚ˆYˆ^Y\‹œ^Z[™ÈÈ^Y\‹œ]\ÙJ
-NÈ™]\›ˆYHBˆ™]\›ˆ^Y\‹œ™\İ[YJ
-BˆBˆš[™
-ÛÛ[X[™Ë›™^˜XÚĞÛÛ[X[™
-HÈ	›™^
-
-HBˆš[™
-ÛÛ[X[™Ëœ™]š[İ\Õ˜XÚĞÛÛ[X[™
-HÈ	œ™]š[İ\Ê
-HBˆÛÛ[X[™Ë˜Ú[™ÙT^X˜XÚÔÜÚ][ÛÛÛ[X[™˜Y\™Ù]ÈİÙXZÈÙ[—H]™[[‚ˆİX\™]Ù[‹]]™[H]™[\ÏÈTÚ[™ÙT^X˜XÚÔÜÚ][ÛÛÛ[X[™]™[[ÙHÈ™]\›ˆ˜ÛÛ[X[™˜Z[YBˆ]İXØÙ\ÜÈH™XYš\ÓXZ[•™XYÈÙ[‹œÙYZÊ]™[œÜÚ][Û•[YJHˆ\Ü]Ú]Y]YK›XZ[‹œŞ[˜ÈÈÙ[‹œÙYZÊ]™[œÜÚ][Û•[YJHBˆ™]\›ˆİXØÙ\ÜÈÈœİXØÙ\ÜÈˆ˜ÛÛ[X[™˜Z[YˆBˆB‚ˆØš˜Èš]˜]H[˜È[\œ\[ÛŠÈ›İYšXØ][Ûˆ›İYšXØ][ÛŠHÂˆ]˜[Y\ÈH›İYšXØ][Û‹\Ù\’[™›Âˆ\Ü]Ú]Y]YK›XZ[‹˜\Ş[˜ÈÈİÙXZÈÙ[—H[‚ˆİX\™]Ù[‹]˜]ÈH˜[Y\ÏÖĞU]Y[ÔÙ\ÜÚ[Û’[\œ\[Û•\RÙ^WH\ÏÈR[ˆ]\HHU]Y[ÔÙ\ÜÚ[Û‹’[\œ\[Û•\J˜]Õ˜[YNˆ˜]ÊH[ÙHÈ™]\›ˆBˆİÚ]Ú\HÂˆØ\ÙH˜™YØ[‚ˆËÈSÔÈX^H]™HİÜYH\™Ø\™H™Y›Ü™H[]™\š[™È\È›İYšXØ][Û‹‚ˆ]Ø\Ô^Z[™ÈHÙ[‹[Y\ˆOHš[ˆÙ[‹œ]\ÙJ
-BˆÙ[‹œ™\İ[YPY\’[\œ\[ÛˆHØ\Ô^Z[™ÂˆØ\ÙH™[™Y‚ˆ]Ü[ÛœÈHU]Y[ÔÙ\ÜÚ[Û‹’[\œ\[Û“Ü[ÛœÊ˜]Õ˜[YNˆ˜[Y\ÏÖĞU]Y[ÔÙ\ÜÚ[Û’[\œ\[Û“Ü[Û’Ù^WH\ÏÈR[ÏÈ
-BˆYˆÙ[‹œ™\İ[YPY\’[\œ\[Û‹Ü[ÛœË˜ÛÛZ[œÊœÚİ[™\İ[YJHÈÙ[‹œ™\İ[YJ
-HBˆÙ[‹œ™\İ[YPY\’[\œ\[ÛˆH˜[ÙBˆ[šÛ›İÛˆY˜][ˆœ™XZÂˆBˆBˆB‚ˆØš˜Èš]˜]H[˜È›İ]PÚ[™ÙY
-È›İYšXØ][Ûˆ›İYšXØ][ÛŠHÂˆİX\™]˜]ÈH›İYšXØ][Û‹\Ù\’[™›ÏÖĞU]Y[ÔÙ\ÜÚ[Û”›İ]PÚ[™ÙT™X\ÛÛ’Ù^WH\ÏÈR[ˆ]™X\ÛÛˆHU]Y[ÔÙ\ÜÚ[Û‹”›İ]PÚ[™ÙT™X\ÛÛŠ˜]Õ˜[YNˆ˜]ÊH[ÙHÈ™]\›ˆBˆ\Ü]Ú]Y]YK›XZ[‹˜\Ş[˜ÈÈİÙXZÈÙ[—H[‚ˆİX\™]Ù[ˆ[ÙHÈ™]\›ˆBˆ]İ]]ÈHU]Y[ÔÙ\ÜÚ[Û‹œÚ\™Y[œİ[˜ÙJ
-K˜İ\œ™[›İ]K›İ]]Âˆ]XYÛ™\ÈHÙ]
-İ]]Ë™š[\ˆÈÙ[‹šXYÛ™TÜË˜ÛÛZ[œÊ	œÜ\JHK›X\
-ZY
-JBˆ]™]š[İ\ÈH›İYšXØ][Û‹\Ù\’[™›ÏÖĞU]Y[ÔÙ\ÜÚ[Û”›İ]PÚ[™ÙT™]š[İ\Ô›İ]RÙ^WH\ÏÈU]Y[ÔÙ\ÜÚ[Û”›İ]Q\ØÜš\[Û‚ˆ]ÛXYÛ™\ÈHÙ]
-
-™]š[İ\ÏË›İ]]ÈÏÈ×JK™š[\ˆÈÙ[‹šXYÛ™TÜË˜ÛÛZ[œÊ	œÜ\JHK›X\
-ZY
-JBˆYˆ™X\ÛÛˆOH›Û]šXÙU[˜]˜Z[X›K[ÛXYÛ™\Ëš\Ñ[\KˆÛXYÛ™\Ëš\Ñ\Ú›Ú[
-Ú]ˆXYÛ™\ÊKÙ[‹[Y\ˆOHš[ÂˆÙ[‹œ]\ÙJ
-BˆYˆÙ[‹œ™Y™\™[˜Ù\Ëœ™\İ[YRXYÛ™\ÈÈÙ[‹™\ØÛÛ›™XİYXYÛ™\ÈHÛXYÛ™\ÈBˆH[ÙHYˆ™X\ÛÛˆOH›™]Ñ]šXÙP]˜Z[X›K\Ù[‹™\ØÛÛ›™XİYXYÛ™\Ëš\Ñ\Ú›Ú[
-Ú]ˆXYÛ™\ÊHÂˆÙ[‹œ™\İ[YJ
-BˆBˆBˆBŸB‚œš]˜]H[[H^X˜XÚÑ\œ›Üˆ\œ›ÜˆÈØ\ÙHØ[››İ^HB
+createRoot(document.getElementById('root')!).render(<Wave />);
