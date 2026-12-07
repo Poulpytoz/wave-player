@@ -1080,6 +1080,7 @@ function Wave() {
       {homeList && <div className="offline-library-heading"><strong>Tous les morceaux</strong>
         <small>{visibleLibrary.length} {visibleLibrary.length === 1 ? 'titre' : 'titres'}</small></div>}
       {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList])}
+        revealToken={revealTrack}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         showFilters={!homeList && (!folder || folderOptionsOpen)} showFolderFilter={!folder}
