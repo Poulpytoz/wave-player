@@ -522,7 +522,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         defer { selectedPreparation = nil }
         rememberLongTrackPosition()
         let previousState = state
-        state.queue = queue.filter { known.contains($0) }
+        var uniqueQueue = Set<String>()
+        state.queue = queue.filter { known.contains($0) && uniqueQueue.insert($0).inserted }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
         if preserveOrder { state.shuffle = false }
         if state.shuffle == true {
@@ -735,9 +736,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let tracks = ids.filter { known.contains($0) && seen.insert($0).inserted }
         guard !tracks.isEmpty, let current, state.queue.indices.contains(state.index) else { return }
         let played = Array(state.queue.prefix(state.index + 1))
+        let playedIds = Set(played)
         if state.shuffle != true { state.unshuffledQueue = state.queue }
         state.shuffle = true
-        state.queue = played + tracks.filter { $0 != current.id }.shuffled()
+        state.queue = played + tracks.filter { !playedIds.contains($0) }.shuffled()
         persist()
         publish()
     }
@@ -750,7 +752,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             let upcoming = Array(state.queue.dropFirst(state.index + 1))
             if enabled {
                 state.unshuffledQueue = state.queue
-                state.queue = played + upcoming.shuffled()
+                let playedIds = Set(played)
+                var seen = Set<String>()
+                state.queue = played + upcoming.filter { !playedIds.contains($0) && seen.insert($0).inserted }.shuffled()
             } else if let original = state.unshuffledQueue {
                 var remaining: [String: Int] = [:]
                 for id in upcoming { remaining[id, default: 0] += 1 }

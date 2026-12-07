@@ -53,7 +53,7 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate {
+private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private let player: LocalPlayer
     private var web: WKWebView!
     private var ready = false
@@ -121,10 +121,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         web.navigationDelegate = self
         web.isOpaque = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        let settingsBackGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleSettingsBackGesture(_:)))
-        settingsBackGesture.edges = .left
-        settingsBackGesture.cancelsTouchesInView = false
-        web.addGestureRecognizer(settingsBackGesture)
+        let backGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleSettingsBackGesture(_:)))
+        backGesture.edges = .left
+        backGesture.cancelsTouchesInView = false
+        backGesture.delegate = self
+        view.addGestureRecognizer(backGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide
@@ -143,6 +144,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     @objc private func handleSettingsBackGesture(_ gesture: UIScreenEdgePanGestureRecognizer) {
         guard gesture.state == .ended, gesture.translation(in: web).x > 64 else { return }
         web.evaluateJavaScript("window.waveSettingsBack?.()", completionHandler: nil)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
