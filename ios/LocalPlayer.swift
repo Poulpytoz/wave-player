@@ -116,14 +116,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func addImports(_ tracks: [LocalTrack], duplicates: Int, failures: [String],
-                    recoveredDigests: [String: String], folders: [ImportedFolder], previouslySaved: Int = 0) {
+    func addImports(_ tracks: [LocalTrack], failures: [String],
+                    folders: [ImportedFolder], previouslySaved: Int = 0) {
         let original = state
-        if !recoveredDigests.isEmpty {
-            for index in state.tracks.indices {
-                if let digest = recoveredDigests[state.tracks[index].id] { state.tracks[index].contentDigest = digest }
-            }
-        }
         state.tracks += tracks
         if !folders.isEmpty {
             var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -134,7 +129,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         do {
             try library.save(state)
             message = "\(previouslySaved + tracks.count) morceau(x) importé(s)."
-            if duplicates > 0 { message += " \(duplicates) doublon(s) ignoré(s)." }
             if !failures.isEmpty {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
@@ -290,23 +284,30 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     func matchBackupEntries(_ backup: LibraryBackup) -> [String: String] {
         var matches: [String: String] = [:]
+        var assigned = Set<String>()
         let byPath = Dictionary(grouping: state.tracks, by: \.relPath)
         let byFilename = Dictionary(grouping: state.tracks) { ($0.relPath as NSString).lastPathComponent }
         let byId = Dictionary(state.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let byDigest = Dictionary(state.tracks.compactMap { track in track.contentDigest.map { ($0, track) } },
-                                  uniquingKeysWith: { first, _ in first })
+        let byDigest = Dictionary(grouping: state.tracks.compactMap { track in
+            track.contentDigest.map { ($0, track) }
+        }, by: { $0.0 })
         for entry in backup.entries {
             let exact = byPath[entry.path]?.filter { $0.size == entry.size } ?? []
             let filename = (entry.path as NSString).lastPathComponent
             let candidates = exact.isEmpty && entry.path == filename
                 ? (byFilename[filename]?.filter { $0.size == entry.size } ?? []) : exact
             let compatible = candidates.filter { candidate in
-                entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest
+                !assigned.contains(candidate.id) &&
+                (entry.digest == nil || candidate.contentDigest == nil || candidate.contentDigest == entry.digest)
             }
-            let track = byId[entry.id] ?? entry.digest.flatMap { byDigest[$0] }
-                ?? (compatible.count == 1 ? compatible.first : nil)
+            let original = byId[entry.id].flatMap { assigned.contains($0.id) ? nil : $0 }
+            let pathMatch = compatible.count == 1 ? compatible.first : nil
+            let digestMatches = (entry.digest.flatMap { byDigest[$0] } ?? [])
+                .map { $0.1 }.filter { !assigned.contains($0.id) }
+            let track = original ?? pathMatch ?? (digestMatches.count == 1 ? digestMatches.first : nil)
             guard let track else { continue }
             matches[entry.id] = track.id
+            assigned.insert(track.id)
         }
         return matches
     }
@@ -496,14 +497,22 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         applyPreferences(settings)
     }
 
+    func setPlaybackVolume(_ volume: Float) {
+        guard volume.isFinite else { return }
+        var settings = preferences
+        settings.playbackVolume = max(0, min(1, volume))
+        applyPreferences(settings)
+    }
+
     private func playbackVolume(for track: LocalTrack) -> Float {
-        guard let mode = preferences.replayGainMode, mode != "off" else { return 1 }
+        let level = max(0, min(1, preferences.playbackVolume ?? 1))
+        guard let mode = preferences.replayGainMode, mode != "off" else { return level }
         let gain = track.replayGain ?? replayGainCache[track.id] ?? (try? library.audioSource(track)).map { source in
             withExtendedLifetime(source) { LocalReplayGain(url: source.url) }
         }
-        guard let gain else { return 1 }
+        guard let gain else { return level }
         replayGainCache[track.id] = gain
-        return Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
+        return level * Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
     }
 
     @discardableResult
@@ -514,7 +523,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         defer { selectedPreparation = nil }
         rememberLongTrackPosition()
         let previousState = state
-        state.queue = queue.filter { known.contains($0) }
+        var uniqueQueue = Set<String>()
+        state.queue = queue.filter { known.contains($0) && uniqueQueue.insert($0).inserted }
         if !state.queue.contains(id) { state.queue.insert(id, at: 0) }
         if preserveOrder { state.shuffle = false }
         if state.shuffle == true {
@@ -725,17 +735,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let known = Set(state.tracks.map(\.id))
         var seen = Set<String>()
         let tracks = ids.filter { known.contains($0) && seen.insert($0).inserted }
-        guard let first = tracks.randomElement() else { return }
+        guard !tracks.isEmpty, let current, state.queue.indices.contains(state.index) else { return }
+        let played = Array(state.queue.prefix(state.index + 1))
+        let playedIds = Set(played)
+        if state.shuffle != true { state.unshuffledQueue = state.queue }
         state.shuffle = true
-        if let current, tracks.contains(current.id) {
-            state.unshuffledQueue = tracks
-            state.queue = [current.id] + tracks.filter { $0 != current.id }.shuffled()
-            state.index = 0
-            persist()
-            publish()
-        } else {
-            play(first, in: tracks)
-        }
+        state.queue = played + tracks.filter { !playedIds.contains($0) }.shuffled()
+        persist()
+        publish()
     }
 
     func setShuffle(_ enabled: Bool) {
@@ -746,7 +753,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             let upcoming = Array(state.queue.dropFirst(state.index + 1))
             if enabled {
                 state.unshuffledQueue = state.queue
-                state.queue = played + upcoming.shuffled()
+                let playedIds = Set(played)
+                var seen = Set<String>()
+                state.queue = played + upcoming.filter { !playedIds.contains($0) && seen.insert($0).inserted }.shuffled()
             } else if let original = state.unshuffledQueue {
                 var remaining: [String: Int] = [:]
                 for id in upcoming { remaining[id, default: 0] += 1 }

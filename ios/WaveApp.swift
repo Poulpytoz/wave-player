@@ -53,7 +53,7 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
     }
 }
 
-private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate {
+private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private let player: LocalPlayer
     private var web: WKWebView!
     private var ready = false
@@ -121,6 +121,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         web.navigationDelegate = self
         web.isOpaque = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        let backGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleSettingsBackGesture(_:)))
+        backGesture.edges = .left
+        backGesture.cancelsTouchesInView = false
+        backGesture.delegate = self
+        view.addGestureRecognizer(backGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide
@@ -134,6 +139,16 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             self.web.evaluateJavaScript("window.waveProgress(\(position))")
         }
         web.load(URLRequest(url: URL(string: "wave://local/index.html")!))
+    }
+
+    @objc private func handleSettingsBackGesture(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, gesture.translation(in: web).x > 64 else { return }
+        web.evaluateJavaScript("window.waveSettingsBack?.()", completionHandler: nil)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -290,6 +305,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if let seconds = data["seconds"] as? Int { player.setCrossfadeDuration(seconds) }
         case "replayGain":
             if let mode = data["mode"] as? String { player.setReplayGainMode(mode) }
+        case "playbackVolume":
+            if let volume = data["volume"] as? Double { player.setPlaybackVolume(Float(volume)) }
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")
@@ -711,7 +728,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders, filter: filter) { tracks, folders in
                 let committed = DispatchQueue.main.sync { [weak self] () -> Set<String> in
                     guard let self else { return [] }
-                    self.player.addImports(tracks, duplicates: 0, failures: [], recoveredDigests: [:], folders: folders)
+                    self.player.addImports(tracks, failures: [], folders: folders)
                     let accepted = Set(self.player.state.tracks.map(\.id)).intersection(tracks.map(\.id))
                     self.importedWaveforms.formUnion(accepted)
                     return accepted
@@ -724,8 +741,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.importing = false
-                self.player.addImports(result.tracks, duplicates: result.duplicates, failures: failures,
-                    recoveredDigests: result.recoveredDigests, folders: result.folders, previouslySaved: previouslySaved)
+                self.player.addImports(result.tracks, failures: failures,
+                    folders: result.folders, previouslySaved: previouslySaved)
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()

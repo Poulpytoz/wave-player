@@ -2,7 +2,7 @@ name: Wave Player iOS IPA
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/ios-only]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'ios/**'
@@ -54,12 +54,13 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Download verified IPA
-        uses: actions/download-artifact@v5
-        with:
-          name: WavePlayer-iOS
-          path: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name WavePlayer-iOS --dir release
 
       - name: Publish direct IPA download
         shell: bash

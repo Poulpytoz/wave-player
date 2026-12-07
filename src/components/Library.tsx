@@ -2,7 +2,6 @@ import { ArrowRightToLine, FolderTree, Heart, ListMusic, Search, Sparkles } from
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../types/music';
 import { formatTime } from '../lib/format';
-import { withAuthUrl } from '../lib/api';
 
 export type LibraryView = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favorites' | 'smart' | 'most-played';
 type SortKey = 'library' | 'title' | 'artist' | 'album' | 'recent' | 'duration' | 'plays';
@@ -104,7 +103,7 @@ export const Library = memo(function Library({
   onFavorite,
   onPlayNext,
   onAddToQueue,
-  coverSource = withAuthUrl,
+  coverSource = (url) => url,
   showSearch = true,
   showFilters = true,
   showFolderFilter = true,
@@ -392,7 +391,7 @@ export const Library = memo(function Library({
                 </span>
                 <span className="track-copy">
                   <strong>{track.title}</strong>
-                  <small>{track.artist} • {track.album} • {track.libraryFolderName}</small>
+                  <small>{track.artist}</small>
                   {active === 'most-played' && <small className="listening-count">{listeningStats[track.id]?.playCount ?? 0} écoute{(listeningStats[track.id]?.playCount ?? 0) > 1 ? 's' : ''}</small>}
                 </span>
               </button>
@@ -454,7 +453,7 @@ export const Library = memo(function Library({
               <span>{playlist.trackIds.filter((id) => filteredTrackIds.has(id)).length} titres</span>
             </button>
           ))}
-          {!playlists.length && <article><strong>Aucune playlist</strong>{views === webViews && <span>Cree-les via l'API ou dans une prochaine iteration UI.</span>}</article>}
+          {!playlists.length && <article><strong>Aucune playlist</strong></article>}
         </div>
       )}
 
