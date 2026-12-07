@@ -58,6 +58,7 @@ jobs:
       - name: Download verified IPA
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh run download "$GITHUB_RUN_ID" --name WavePlayer-iOS --dir release
 
       - name: Publish direct IPA download
