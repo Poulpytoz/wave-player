@@ -54,6 +54,7 @@ struct LocalPlaylist: Codable, Equatable {
 }
 
 struct LocalIndex: Codable {
+    var snapshotSavedAt: TimeInterval?
     var tracks: [LocalTrack] = []
     var favorites: Set<String> = []
     var favoriteDates: [String: String]?
@@ -75,6 +76,37 @@ struct LocalIndex: Codable {
     var equalizer: LocalEqualizer?
     var bookmarks: [String: [LocalBookmark]]?
     var importedFolders: [ImportedFolder]?
+}
+
+struct PlaybackCheckpoint: Codable {
+    let savedAt: TimeInterval
+    let trackId: String
+    let queueIndex: Int
+    let position: Double
+    let currentPlaySeconds: Double
+    let currentPlayCounted: Bool
+    let longTrackPosition: Double?
+    let listening: LocalListeningStats?
+    let dailyListening: [String: DailyListening]
+
+    func apply(to index: inout LocalIndex) {
+        guard savedAt > (index.snapshotSavedAt ?? 0), index.queue.indices.contains(queueIndex),
+              index.index == queueIndex, index.queue[queueIndex] == trackId,
+              index.tracks.contains(where: { $0.id == trackId }),
+              position.isFinite, position >= 0, currentPlaySeconds.isFinite, currentPlaySeconds >= 0 else { return }
+        index.position = position
+        index.currentPlaySeconds = currentPlaySeconds
+        index.currentPlayCounted = currentPlayCounted
+        if index.longTrackPositions == nil { index.longTrackPositions = [:] }
+        index.longTrackPositions?.removeValue(forKey: trackId)
+        if let longTrackPosition { index.longTrackPositions?[trackId] = longTrackPosition }
+        if let listening, listening.trackId == trackId {
+            if index.listening == nil { index.listening = [:] }
+            index.listening?[trackId] = listening
+        }
+        if index.dailyListening == nil { index.dailyListening = [:] }
+        for (day, stats) in dailyListening { index.dailyListening?[day, default: [:]][trackId] = stats }
+    }
 }
 
 struct DailyListening: Codable {
@@ -192,7 +224,15 @@ struct LocalLibrary {
 
     func load() throws -> LocalIndex {
         do {
-            return try JSONDecoder().decode(LocalIndex.self, from: Data(contentsOf: root.appendingPathComponent("index.json")))
+            var index = try JSONDecoder().decode(LocalIndex.self, from: Data(contentsOf: root.appendingPathComponent("index.json")))
+            let checkpointURL = root.appendingPathComponent("playback.json")
+            if FileManager.default.fileExists(atPath: checkpointURL.path) {
+                do {
+                    let checkpoint = try JSONDecoder().decode(PlaybackCheckpoint.self, from: Data(contentsOf: checkpointURL))
+                    checkpoint.apply(to: &index)
+                } catch { DiagnosticLog.shared.record("playback.checkpoint.read.failed", error: error) }
+            }
+            return index
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return LocalIndex()
         }
@@ -231,8 +271,15 @@ struct LocalLibrary {
     }
 
     func save(_ index: LocalIndex) throws {
-        try JSONEncoder().encode(index).write(to: root.appendingPathComponent("index.json"),
+        var snapshot = index
+        snapshot.snapshotSavedAt = Date().timeIntervalSince1970
+        try JSONEncoder().encode(snapshot).write(to: root.appendingPathComponent("index.json"),
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func savePlayback(_ checkpoint: PlaybackCheckpoint) throws {
+        try JSONEncoder().encode(checkpoint).write(to: root.appendingPathComponent("playback.json"),
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func trackDirectory(_ id: String) -> URL {
