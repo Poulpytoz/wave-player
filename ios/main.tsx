@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ArrowDown, ArrowUp, AudioLines, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronUp, Compass, Disc3, Download, Folder, FolderTree, GripVertical, Headphones, Heart, History, Image, LayoutGrid, ListMusic, Lock, Mic2, Monitor, Music2, Pause, Play, Plus, RotateCcw, Save, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, ChartNoAxesColumn, ChevronLeft, ChevronRight, ChevronUp, Compass, Disc3, Download, Folder, FolderTree, GripVertical, Headphones, Heart, History, Image, LayoutGrid, ListMusic, Lock, Mic2, Monitor, MoreVertical, Music2, Pause, Play, Plus, RotateCcw, Save, Search, Settings, Shuffle, SkipBack, SkipForward, ThumbsDown, Volume2, X } from 'lucide-react';
 import { Library, type LibraryView } from '../src/components/Library';
 import { formatTime } from '../src/lib/format';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../src/types/music';
@@ -36,7 +36,7 @@ type Snapshot = {
   listening: Record<string, ListeningTrackStats>;
   searchHistory: string[];
   disliked: string[];
-  preferences: Record<PreferenceKey, boolean> & { countedAfterPercent?: number; crossfadeSeconds?: number; replayGainMode?: string };
+  preferences: Record<PreferenceKey, boolean> & { countedAfterPercent?: number; crossfadeSeconds?: number; replayGainMode?: string; playbackVolume?: number };
   equalizer: EqualizerSettings;
   importing: boolean;
   message: string;
@@ -242,9 +242,10 @@ function Wave() {
   const tapMeasurement = useRef<{ request: number; id: string; time: number } | undefined>(undefined);
   const [timings, setTimings] = useState<PlaybackTimings>();
   const [queueOpen, setQueueOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
   const [revealTrack, setRevealTrack] = useState(0);
-  const [revealQueue, setRevealQueue] = useState(0);
-  const queuePanel = useRef<HTMLDetailsElement>(null);
+  const queuePanel = useRef<HTMLElement>(null);
   const queueDrag = useRef<{ pointer: number; index: number; id: string } | null>(null);
   const [queueDrop, setQueueDrop] = useState<number>();
   const [playlistSelection, setPlaylistSelection] = useState<string[]>();
@@ -393,10 +394,16 @@ function Wave() {
     document.querySelector('.offline-wave .track-row.current')?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }, [revealTrack]);
 
+  useEffect(() => { setInfoOpen(false); }, [currentId]);
   useEffect(() => {
-    if (!revealQueue) return;
-    queuePanel.current?.scrollIntoView({ block: 'start' });
-  }, [revealQueue]);
+    if (volumeDraft === null) return;
+    if (Math.abs((state?.preferences.playbackVolume ?? 1) - volumeDraft) < .001) {
+      setVolumeDraft(null);
+      return;
+    }
+    const timer = window.setTimeout(() => send('playbackVolume', { volume: volumeDraft }), 120);
+    return () => window.clearTimeout(timer);
+  }, [volumeDraft, state?.preferences.playbackVolume]);
 
   useEffect(() => {
     window.waveState = (next) => {
@@ -556,6 +563,7 @@ function Wave() {
     );
     const close = () => {
       setExpanded(false);
+      setInfoOpen(false);
       if (reveal && latestTrack.current && (!source || latestTrack.current.id !== track?.id)) locateTrack(latestTrack.current);
     };
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -765,9 +773,7 @@ function Wave() {
   };
   const openQueue = () => {
     setCollectionPage(null);
-    setExpanded(true);
     setQueueOpen(true);
-    setRevealQueue(value => value + 1);
   };
   const collectionItems: { label: string; icon: typeof Music2; open: () => void; detail?: string | number; disabled?: boolean }[] = [
     { label: 'Toutes les chansons', icon: Music2, open: () => fromCollection() },
@@ -1234,6 +1240,8 @@ function Wave() {
               const next = repeatModes[(repeatModes.indexOf(state.repeatMode) + 1) % repeatModes.length];
               send('repeat', { mode: next });
             }}>↻ {repeatLabels[state.repeatMode] ?? 'Répéter'}</button>
+            <button type="button" className="offline-info-trigger" aria-label="Informations et playlists" aria-expanded={infoOpen}
+              onClick={() => setInfoOpen(true)}><MoreVertical size={20} /></button>
           </div>}
           {expanded && <div className="offline-progress">
             <div className="offline-progress-time">
@@ -1284,6 +1292,13 @@ function Wave() {
             </div>
           </div>}
           {transport(expanded)}
+          {expanded && <label className="offline-volume"><Volume2 size={19} aria-hidden="true" />
+            <span className="offline-sr-only">Volume de Wave Player</span>
+            <input type="range" min="0" max="100" step="1" aria-label="Volume de Wave Player"
+              value={Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))}
+              onChange={event => setVolumeDraft(Number(event.target.value) / 100)} />
+            <output>{Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))} %</output>
+          </label>}
           {expanded && !pendingPlay && state.message.startsWith('Lecture impossible') && <p role="status">{state.message}</p>}
           {expanded && !peaks && <small className="offline-waveform-status" role="status">
             {waveform?.id === current.id ? 'Waveform indisponible pour ce fichier.' : 'Analyse de la waveform…'}
@@ -1310,8 +1325,8 @@ function Wave() {
               </li>
             ))}</ul></details>}
           </section>}
-          {expanded && <details key={current.id} className="offline-track-info">
-            <summary>Informations et playlists</summary>
+          {expanded && infoOpen && <section key={current.id} className="offline-track-info offline-info-sheet" aria-label="Informations et playlists">
+            <header><h2>Informations et playlists</h2><button type="button" aria-label="Fermer les informations" onClick={() => setInfoOpen(false)}><X size={20} /></button></header>
             <button type="button" className="offline-change-cover" onClick={() => send('changeCover', { id: current.id })}>
               Choisir une pochette
             </button>
@@ -1341,17 +1356,18 @@ function Wave() {
             </details>
             <PlaylistAddForm playlists={state.playlists}
               onAdd={(playlistId, name) => send('addToPlaylist', { id: current.id, playlistId, name })} />
-          </details>}
-          {expanded && <details ref={queuePanel} open={queueOpen} onToggle={event => setQueueOpen(event.currentTarget.open)}>
-            <summary>À suivre ({nextTracks.length})</summary>
-            {queueOpen && !nextTracks.length && <p>La file d’attente est vide.</p>}
-            {queueOpen && <ol>{nextTracks.map((id, index) => {
+          </section>}
+          {queueOpen && <section ref={queuePanel} className="offline-queue-page offline-search-page" aria-label="File d'attente">
+            <header className="offline-header"><button type="button" onClick={() => setQueueOpen(false)}>‹ Retour</button>
+              <h1>À suivre ({nextTracks.length})</h1></header>
+            {!nextTracks.length && <p>La file d'attente est vide.</p>}
+            <ol>{nextTracks.map((id, index) => {
               const queueIndex = state.index + 1 + index;
               const title = tracksById.get(id)?.title;
               return <li className={queueDrop === queueIndex ? 'offline-queue-row offline-queue-drop' : 'offline-queue-row'}
                 data-queue-index={queueIndex} key={queueIndex}>
-                <button onClick={() => send('jump', { index: queueIndex })}>{title}</button>
-                {expanded && <div>
+                <button onClick={() => { send('jump', { index: queueIndex }); setQueueOpen(false); }}>{title}</button>
+                <div>
                   <button type="button" className="offline-queue-grip" aria-label={`Glisser ${title}`}
                     onPointerDown={event => {
                       if (!event.isPrimary || event.button !== 0) return;
@@ -1369,10 +1385,10 @@ function Wave() {
                     onClick={() => send('editQueue', { id, index: queueIndex, destination: queueIndex + 1 })}><ArrowDown size={16} /></button>
                   <button aria-label={`Retirer ${title} de la file`}
                     onClick={() => send('editQueue', { id, index: queueIndex })}><X size={16} /></button>
-                </div>}
+                </div>
               </li>;
-            })}</ol>}
-          </details>}
+            })}</ol>
+          </section>}
           </div>
           </> : <>
             <div className="offline-mini-progress offline-mini-empty" aria-hidden="true">

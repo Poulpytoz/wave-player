@@ -299,6 +299,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if let seconds = data["seconds"] as? Int { player.setCrossfadeDuration(seconds) }
         case "replayGain":
             if let mode = data["mode"] as? String { player.setReplayGainMode(mode) }
+        case "playbackVolume":
+            if let volume = data["volume"] as? Double { player.setPlaybackVolume(Float(volume)) }
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")

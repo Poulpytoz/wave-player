@@ -496,14 +496,22 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         applyPreferences(settings)
     }
 
+    func setPlaybackVolume(_ volume: Float) {
+        guard volume.isFinite else { return }
+        var settings = preferences
+        settings.playbackVolume = max(0, min(1, volume))
+        applyPreferences(settings)
+    }
+
     private func playbackVolume(for track: LocalTrack) -> Float {
-        guard let mode = preferences.replayGainMode, mode != "off" else { return 1 }
+        let level = max(0, min(1, preferences.playbackVolume ?? 1))
+        guard let mode = preferences.replayGainMode, mode != "off" else { return level }
         let gain = track.replayGain ?? replayGainCache[track.id] ?? (try? library.audioSource(track)).map { source in
             withExtendedLifetime(source) { LocalReplayGain(url: source.url) }
         }
-        guard let gain else { return 1 }
+        guard let gain else { return level }
         replayGainCache[track.id] = gain
-        return Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
+        return level * Float(min(1, pow(10, gain.decibels(mode: mode) / 20)))
     }
 
     @discardableResult
