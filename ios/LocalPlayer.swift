@@ -725,17 +725,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let known = Set(state.tracks.map(\.id))
         var seen = Set<String>()
         let tracks = ids.filter { known.contains($0) && seen.insert($0).inserted }
-        guard let first = tracks.randomElement() else { return }
+        guard !tracks.isEmpty, let current, state.queue.indices.contains(state.index) else { return }
+        let played = Array(state.queue.prefix(state.index + 1))
+        if state.shuffle != true { state.unshuffledQueue = state.queue }
         state.shuffle = true
-        if let current, tracks.contains(current.id) {
-            state.unshuffledQueue = tracks
-            state.queue = [current.id] + tracks.filter { $0 != current.id }.shuffled()
-            state.index = 0
-            persist()
-            publish()
-        } else {
-            play(first, in: tracks)
-        }
+        state.queue = played + tracks.filter { $0 != current.id }.shuffled()
+        persist()
+        publish()
     }
 
     func setShuffle(_ enabled: Bool) {

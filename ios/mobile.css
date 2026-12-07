@@ -314,6 +314,10 @@ body { overflow: auto; }
 .offline-wave .library h2, .offline-wave .offline-imported-folders-title { letter-spacing: -.025em; }
 .offline-wave .track-row { margin: 3px 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 14px; }
 .offline-wave .track-row.current { border-color: #8eddd536; background: #8eddd51c; box-shadow: none; }
+.offline-wave .track-row.current .track-copy strong { color: #b9fff0; }
+.offline-library-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 7px 2px; }
+.offline-library-heading strong { font-size: 19px; letter-spacing: -.035em; }
+.offline-library-heading small { color: var(--wave-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .offline-wave .track-row .row-main { min-height: 52px; }
 .offline-wave .track-copy strong { color: #f3f7fc; font-weight: 620; }
 .offline-wave .track-copy small { color: var(--wave-text-muted); }
@@ -341,6 +345,8 @@ body { overflow: auto; }
   min-height: 53px; padding: 3px 1px; border-radius: 12px; color: #bbcbd9; font-size: 10px; font-weight: 600; white-space: nowrap; }
 .offline-player-shortcuts button svg { color: var(--wave-accent); }
 .offline-player-shortcuts button:active { background: #ffffff13; }
+.offline-player-shortcuts button[aria-expanded=true] { color: #e4fff9; background: #8eddd51b; }
+.offline-player-shortcuts button[aria-expanded=true] svg { color: #b9fff0; }
 .offline-player-expanded { background: radial-gradient(ellipse 110% 50% at 50% 10%, #273e52, transparent 80%), #111b29; }
 .offline-player-expanded .offline-player-cover, .offline-player-expanded .offline-cover-empty { border-radius: 22px;
   box-shadow: 0 24px 48px #0008, 0 0 0 1px #ffffff22; }
@@ -351,9 +357,13 @@ body { overflow: auto; }
   background: linear-gradient(145deg, #c0fff0, #79d8d0); box-shadow: 0 8px 26px #6dd9ce42; }
 .offline-player-options button { border-radius: 13px; }
 .offline-player-options button[aria-pressed=true] { color: var(--wave-accent); }
+.offline-player-options button[aria-pressed=true] { background: #8eddd520; }
 .offline-search-page { color: #f3f7fc; background: radial-gradient(ellipse at 85% -10%, #263c50, transparent 55%), #111b29;
   padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
 .offline-search-page .offline-header h1 { font-size: 23px; letter-spacing: -.04em; }
+.offline-search-page { animation: offline-page-enter 210ms cubic-bezier(.2,.7,.25,1) both; }
+@keyframes offline-page-enter { from { opacity: .7; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .offline-search-page { animation: none; } }
 .offline-collection-menu button { gap: 12px; min-height: 62px; padding: 9px 10px; border-bottom-color: var(--wave-line); border-radius: 12px; }
 .offline-collection-icon { border-radius: 13px; color: #a9f3e8; background: #315262; }
 .offline-settings-page { background: radial-gradient(ellipse at 75% 0, #2a4357, #111b29 55%); }

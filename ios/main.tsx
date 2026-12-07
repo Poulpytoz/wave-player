@@ -220,7 +220,7 @@ function Wave() {
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [folderOptionsOpen, setFolderOptionsOpen] = useState(false);
   const [collectionPage, setCollectionPage] = useState<'menu' | 'genres' | null>(null);
-  const [shuffleOpen, setShuffleOpen] = useState(false);
+  const [shuffleMode, setShuffleMode] = useState(-1);
   const [dailyListening, setDailyListening] = useState<DailyListening>();
   const [loopStart, setLoopStart] = useState<{ trackId: string; seconds: number }>();
   const searchInput = useRef<HTMLInputElement>(null);
@@ -366,6 +366,9 @@ function Wave() {
       { label: 'Favoris', tracks: tracks.filter(track => favorites.has(track.id)) },
     ];
   }, [state?.tracks, state?.favorites, state?.listening, currentTrack]);
+  useEffect(() => {
+    if (!state?.shuffle) setShuffleMode(-1);
+  }, [state?.shuffle]);
   const searchLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
     (!state?.preferences.hideShortTracks || track.duration >= 30) && matchesSearch(track)),
   [state?.tracks, state?.preferences.hideShortTracks, matchesSearch]);
@@ -553,7 +556,6 @@ function Wave() {
     );
     const close = () => {
       setExpanded(false);
-      setShuffleOpen(false);
       if (reveal && latestTrack.current && (!source || latestTrack.current.id !== track?.id)) locateTrack(latestTrack.current);
     };
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -739,6 +741,21 @@ function Wave() {
     return () => { window.waveSettingsBack = () => {}; };
   }, [settingsOpen, settingsSection]);
   const homeList = view === 'tracks' && !folder && !collection && !trackCategory && !manageTracks;
+  const cycleShuffle = () => {
+    for (let offset = 1; offset <= shuffleChoices.length; offset++) {
+      const next = (shuffleMode + offset) % (shuffleChoices.length + 1);
+      if (next === shuffleChoices.length) {
+        setShuffleMode(-1);
+        send('shuffle', { enabled: false });
+        return;
+      }
+      if (shuffleChoices[next].tracks.length) {
+        setShuffleMode(next);
+        send('shuffleTracks', { ids: shuffleChoices[next].tracks.map(track => track.id) });
+        return;
+      }
+    }
+  };
   const fromCollection = (view: LibraryView = 'tracks', path: string[] | null = null, selection: CollectionId | null = null) => {
     openCategory(undefined, path);
     setView(view);
@@ -1089,6 +1106,8 @@ function Wave() {
             setPlaylistSelection(undefined);
           }} />
       </section>}
+      {homeList && <div className="offline-library-heading"><strong>Tous les morceaux</strong>
+        <small>{visibleLibrary.length} {visibleLibrary.length === 1 ? 'titre' : 'titres'}</small></div>}
       {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList])}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
@@ -1207,25 +1226,15 @@ function Wave() {
               onClick={() => send('favorite', { id: current.id, favorite: !state.favorites.includes(current.id) })}><Heart size={20} /></button>
             <button aria-pressed={state.disliked.includes(current.id)} aria-label="Je n’aime pas ce titre"
               onClick={() => send('dislike', { id: current.id, enabled: !state.disliked.includes(current.id) })}><ThumbsDown size={18} /></button>
-            <button aria-expanded={shuffleOpen} aria-pressed={state.shuffle} onClick={() => setShuffleOpen(!shuffleOpen)}>
-              <Shuffle size={18} /> Aléatoire
+            <button aria-pressed={state.shuffle} aria-label={`Aléatoire : ${state.shuffle && shuffleMode >= 0 ? shuffleChoices[shuffleMode]?.label : 'désactivé'}. Changer de mode`}
+              onClick={cycleShuffle}>
+              <Shuffle size={18} /> {state.shuffle && shuffleMode >= 0 ? `Aléatoire · ${shuffleChoices[shuffleMode]?.label}` : 'Aléatoire'}
             </button>
             <button aria-pressed={state.repeatMode !== 'off'} onClick={() => {
               const next = repeatModes[(repeatModes.indexOf(state.repeatMode) + 1) % repeatModes.length];
               send('repeat', { mode: next });
             }}>↻ {repeatLabels[state.repeatMode] ?? 'Répéter'}</button>
           </div>}
-          {expanded && shuffleOpen && <section className="offline-shuffle-options" aria-label="Options de lecture aléatoire">
-            {shuffleChoices.map(({ label, tracks }) => <button type="button" key={label} disabled={!tracks.length}
-              onClick={() => {
-                send('shuffleTracks', { ids: tracks.map(track => track.id) });
-                setShuffleOpen(false);
-              }}>{label}</button>)}
-            {state.shuffle && <button type="button" onClick={() => {
-              send('shuffle', { enabled: false });
-              setShuffleOpen(false);
-            }}>Désactiver l’aléatoire</button>}
-          </section>}
           {expanded && <div className="offline-progress">
             <div className="offline-progress-time">
               <span>{formatTime(displayPosition)}</span>
@@ -1379,8 +1388,8 @@ function Wave() {
             <button type="button" aria-label="Ouvrir l’égaliseur" aria-expanded={equalizerOpen} onClick={() => setEqualizerOpen(true)}>
               <ChartNoAxesColumn size={20} aria-hidden="true" /><span>Égaliseur</span>
             </button>
-            <button type="button" aria-label="Rechercher depuis le lecteur" onClick={openSearch}><Search size={17} /> Rechercher</button>
-            <button type="button" disabled={!current} onClick={openQueue}><ListMusic size={17} /> À suivre</button>
+            <button type="button" aria-label="Rechercher depuis le lecteur" aria-expanded={searchOpen} onClick={openSearch}><Search size={17} /> Rechercher</button>
+            <button type="button" disabled={!current} aria-expanded={expanded && queueOpen} onClick={openQueue}><ListMusic size={17} /> À suivre</button>
             <button type="button" aria-label="Ouvrir les paramètres" aria-expanded={settingsOpen} onClick={() => {
               setSettingsOpen(true);
               setSettingsSection(null);
