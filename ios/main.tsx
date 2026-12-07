@@ -503,6 +503,23 @@ function Wave() {
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(paint); };
   }, [expanded, currentId, peaks, pendingPlay?.request]);
 
+  useEffect(() => {
+    window.waveSettingsBack = () => {
+      if (infoOpen) setInfoOpen(false);
+      else if (queueOpen) setQueueOpen(false);
+      else if (equalizerOpen) setEqualizerOpen(false);
+      else if (settingsOpen) goBackSettings();
+      else if (searchOpen) setSearchOpen(false);
+      else if (foldersOpen) setFoldersOpen(false);
+      else if (collectionPage) setCollectionPage(null);
+      else if (playlistSelection) setPlaylistSelection(undefined);
+      else if (expanded) dismissPlayer(false);
+      else if (folder?.length) setFolder(folder.slice(0, -1));
+      else if (folder || collection || trackCategory) openCategory();
+    };
+    return () => { window.waveSettingsBack = () => {}; };
+  }, [infoOpen, queueOpen, equalizerOpen, settingsOpen, settingsSection, searchOpen, foldersOpen,
+    collectionPage, playlistSelection, expanded, folder, collection, trackCategory]);
   if (!state) return <p role="status">{window.webkit ? 'Chargement de la bibliothèque…' : 'Ouvrez Wave Player sur iPhone.'}</p>;
   const current = currentTrack;
   const seekTo = (seconds: number) => {
@@ -740,23 +757,6 @@ function Wave() {
     if (settingsSection) setSettingsSection(null);
     else setSettingsOpen(false);
   };
-  useEffect(() => {
-    window.waveSettingsBack = () => {
-      if (infoOpen) setInfoOpen(false);
-      else if (queueOpen) setQueueOpen(false);
-      else if (equalizerOpen) setEqualizerOpen(false);
-      else if (settingsOpen) goBackSettings();
-      else if (searchOpen) setSearchOpen(false);
-      else if (foldersOpen) setFoldersOpen(false);
-      else if (collectionPage) setCollectionPage(null);
-      else if (playlistSelection) setPlaylistSelection(undefined);
-      else if (expanded) dismissPlayer(false);
-      else if (folder?.length) setFolder(folder.slice(0, -1));
-      else if (folder || collection || trackCategory) openCategory();
-    };
-    return () => { window.waveSettingsBack = () => {}; };
-  }, [infoOpen, queueOpen, equalizerOpen, settingsOpen, settingsSection, searchOpen, foldersOpen,
-    collectionPage, playlistSelection, expanded, folder, collection, trackCategory]);
   const homeList = view === 'tracks' && !folder && !collection && !trackCategory && !manageTracks;
   const cycleShuffle = () => {
     for (let offset = 1; offset <= shuffleChoices.length; offset++) {
