@@ -242,7 +242,6 @@ function Wave() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
-  const [revealTrack, setRevealTrack] = useState(0);
   const queuePanel = useRef<HTMLElement>(null);
   const queueDrag = useRef<{ pointer: number; index: number; id: string } | null>(null);
   const [queueDrop, setQueueDrop] = useState<number>();
@@ -270,8 +269,6 @@ function Wave() {
     const timer = window.setTimeout(() => setTrackTransition(undefined), 350);
     return () => window.clearTimeout(timer);
   }, [outgoingTrack, currentId]);
-  const latestTrack = useRef(currentTrack);
-  latestTrack.current = currentTrack;
   const allFolders = useMemo(() => {
     const entries = new Map<string, { path: string[]; count: number }>();
     for (const name of state?.importedFolderNames ?? []) {
@@ -376,10 +373,6 @@ function Wave() {
     if (playlistSelection) playlistSelectionPanel.current?.scrollIntoView({ block: 'center' });
   }, [playlistSelection]);
 
-  useLayoutEffect(() => {
-    if (!revealTrack) return;
-    document.querySelector('.offline-wave .track-row.current')?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  }, [revealTrack]);
 
   useEffect(() => { setInfoOpen(false); }, [currentId]);
   useEffect(() => {
@@ -492,7 +485,7 @@ function Wave() {
       else if (foldersOpen) setFoldersOpen(false);
       else if (collectionPage) setCollectionPage(null);
       else if (playlistSelection) setPlaylistSelection(undefined);
-      else if (expanded) dismissPlayer(false);
+      else if (expanded) dismissPlayer();
       else if (folder?.length) setFolder(folder.slice(0, -1));
       else if (folder || collection || trackCategory) openCategory();
     };
@@ -536,32 +529,18 @@ function Wave() {
     {full && <button className="offline-skip" aria-label="Avancer de 10 secondes" onClick={() => send('skip', { seconds: 10 })}>+10 s</button>}
     <button aria-label="Suivant" disabled={!current || !state.canAdvance} onClick={() => changeTrack('next')}><SkipForward fill="currentColor" /></button>
   </div>;
-  const locateTrack = (track: Track) => {
-    setCollection(null);
-    setTrackCategory(undefined);
-    const path = trackFolder(track);
-    setFolder(existing => existing?.length === path.length && existing.every((part, index) => part === path[index]) ? existing : path);
-    setView('tracks');
-    setQuery('');
-    setSearchOpen(false);
-    setHistoryOpen(false);
-    setRevealTrack(value => value + 1);
-  };
-  const dismissPlayer = (reveal = true) => {
+  const dismissPlayer = () => {
     if (closingAnimation.current) return;
     send('playerTransition');
-    const track = reveal ? latestTrack.current : undefined;
     const panel = playerPanel.current;
-    const source = track && panel?.querySelector<HTMLElement>(
+    const source = panel?.querySelector<HTMLElement>(
       '.offline-swipe-surface > :not(.offline-track-exit) > :is(.offline-player-cover, .offline-cover-empty)'
     );
     const close = () => {
       setExpanded(false);
       setInfoOpen(false);
-      if (reveal && latestTrack.current && (!source || latestTrack.current.id !== track?.id)) locateTrack(latestTrack.current);
     };
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      if (source && track) locateTrack(track);
       close();
       return;
     }
@@ -570,13 +549,15 @@ function Wave() {
     let coverAnimation: Animation | undefined;
     const duration = 360;
     const easing = 'cubic-bezier(.22,.72,.24,1)';
-    if (source && track) {
+    if (source) {
       const start = source.getBoundingClientRect();
-      flushSync(() => locateTrack(track));
-      const row = document.querySelector<HTMLElement>('.offline-wave .track-row.current');
+      const row = document.querySelector<HTMLElement>(searchOpen
+        ? '.offline-search-page[aria-label="Recherche"] .track-row.current'
+        : '.offline-wave > .library .track-row.current');
       target = row?.querySelector<HTMLElement>('.thumb') ?? null;
       const end = target?.getBoundingClientRect();
-      if (target && end && start.width > 0 && start.height > 0 && end.width > 0 && end.height > 0) {
+      if (target && end && start.width > 0 && start.height > 0 && end.width > 0 && end.height > 0 &&
+          end.top >= 0 && end.bottom <= window.innerHeight) {
         floatingCover = source.cloneNode(true) as HTMLElement;
         floatingCover.classList.add('offline-cover-flight');
         floatingCover.setAttribute('aria-hidden', 'true');
@@ -725,7 +706,7 @@ function Wave() {
     setView('tracks');
     setQuery('');
     setHistoryOpen(false);
-    if (expanded) dismissPlayer(false);
+    if (expanded) dismissPlayer();
   };
   const playFolder = (random: boolean) => playTracks(
     [...folders.subtree].sort((a, b) => a.relPath.localeCompare(b.relPath, 'fr', { numeric: true })),
@@ -1015,7 +996,7 @@ function Wave() {
         showSearch={false} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         views={emptyViews} favoriteOnly active="tracks" query="" currentTrackId={currentId ?? null}
         onActive={setView} onQuery={setQuery} onPlay={(track, queue) => {
-          saveSearch(query); setSearchOpen(false); playTrack(track, queue);
+          saveSearch(query); playTrack(track, queue);
         }} onFavorite={favoriteTrack} onPlayNext={queueNext} onAddToQueue={queueTrack} />}
       {searching && !searchLibrary.length && <p>Aucun titre trouvé.</p>}
       </section>}
@@ -1081,7 +1062,6 @@ function Wave() {
       {homeList && <div className="offline-library-heading"><strong>Tous les morceaux</strong>
         <small>{visibleLibrary.length} {visibleLibrary.length === 1 ? 'titre' : 'titres'}</small></div>}
       {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList])}
-        revealToken={revealTrack}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         showFilters={!homeList && (!folder || folderOptionsOpen)} showFolderFilter={!folder}
