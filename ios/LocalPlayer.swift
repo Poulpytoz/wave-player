@@ -31,8 +31,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var disconnectedHeadphones: Set<String> = []
     private static let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
     private var timer: Timer?
-    private var lastSave = Date()
-    private let progressQueue = DispatchQueue(label: "wave.playback-checkpoint", qos: .utility)
     private var artwork: MPMediaItemArtwork?
     private var countedCurrentPlay = false
     private var listenedSeconds = 0.0
@@ -99,28 +97,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.currentPlayCounted = countedCurrentPlay
         do {
             try library.save(state)
-            lastSave = Date()
         } catch {
             DiagnosticLog.shared.record("library.save.failed", error: error)
             message = "Impossible d’enregistrer la bibliothèque."
             changed?()
-        }
-    }
-
-    private func persistProgress() {
-        guard state.queue.indices.contains(state.index) else { return }
-        rememberLongTrackPosition()
-        let id = state.queue[state.index]
-        let checkpoint = PlaybackCheckpoint(savedAt: Date().timeIntervalSince1970,
-            trackId: id, queueIndex: state.index, position: position,
-            currentPlaySeconds: listenedSeconds, currentPlayCounted: countedCurrentPlay,
-            longTrackPosition: state.longTrackPositions?[id], listening: state.listening?[id],
-            dailyListening: state.dailyListening?.compactMapValues { $0[id] } ?? [:])
-        lastSave = Date()
-        let library = self.library
-        progressQueue.async {
-            do { try library.savePlayback(checkpoint) }
-            catch { DiagnosticLog.shared.record("playback.checkpoint.write.failed", error: error) }
         }
     }
 
@@ -1161,7 +1141,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 self.scheduleGaplessIfReady()
                 self.beginCrossfadeIfReady()
             }
-            if Date().timeIntervalSince(self.lastSave) >= 5 { self.persistProgress() }
             self.progress?(self.position)
         }
         timer = next
@@ -1188,7 +1167,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.listening?[track.id] = stats
         if elapsed > 0 { recordDailyListening(track.id, at: now, seconds: elapsed, counted: reachedThreshold) }
         if reachedThreshold {
-            persist()
             changed?()
         }
     }
