@@ -302,12 +302,13 @@ function Wave() {
   const searching = query.trim().length > 0;
   const searchTerms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
   const matchesSearch = useCallback((track: Track) => matchTrack(track, searchTerms, searchScope), [searchScope, searchTerms]);
+  const includedCurrentId = folder !== null && state?.preferences.hideShortTracks ? currentId : undefined;
   const visibleLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
-    (!state?.preferences.hideShortTracks || track.duration >= 30 || (folder !== null && track.id === currentId)) &&
+    (!state?.preferences.hideShortTracks || track.duration >= 30 || track.id === includedCurrentId) &&
     (!trackCategory || (trackCategory.field === 'album' ? albumKey(track) === trackCategory.value
       : trackCategory.field === 'genre' ? track.genre.includes(trackCategory.value)
       : track[trackCategory.field] === trackCategory.value))),
-  [state?.tracks, state?.preferences.hideShortTracks, trackCategory, folder, currentId]);
+  [state?.tracks, state?.preferences.hideShortTracks, trackCategory, includedCurrentId]);
   const folders = useMemo(() => {
     const children = new Map<string, number>();
     const tracks: Track[] = [];
@@ -345,17 +346,17 @@ function Wave() {
     };
   }, [state?.tracks, state?.preferences.hideShortTracks, state?.favorites, state?.favoriteDates, state?.listening, state?.disliked]);
   const collectionToPlay = collection ? collections[collection] : [];
+  const shuffleFolderPath = currentTrack ? JSON.stringify(trackFolder(currentTrack)) : '';
   const shuffleChoices = useMemo(() => {
     const tracks = state?.tracks ?? [];
-    const folderPath = currentTrack ? JSON.stringify(trackFolder(currentTrack)) : '';
     const favorites = new Set(state?.favorites);
     return [
       { label: 'Toute la bibliothèque', tracks },
-      { label: 'Dossier en cours', tracks: tracks.filter(track => JSON.stringify(trackFolder(track)) === folderPath) },
+      { label: 'Dossier en cours', tracks: tracks.filter(track => JSON.stringify(trackFolder(track)) === shuffleFolderPath) },
       { label: 'Les plus écoutés', tracks: tracks.filter(track => (state?.listening[track.id]?.playCount ?? 0) > 0) },
       { label: 'Favoris', tracks: tracks.filter(track => favorites.has(track.id)) },
     ];
-  }, [state?.tracks, state?.favorites, state?.listening, currentTrack]);
+  }, [state?.tracks, state?.favorites, state?.listening, shuffleFolderPath]);
   useEffect(() => {
     if (!state?.shuffle) setShuffleMode(-1);
   }, [state?.shuffle]);
