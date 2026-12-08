@@ -360,8 +360,7 @@ body { overflow: auto; }
 .offline-player-options button[aria-pressed=true] { background: #8eddd520; }
 .offline-player-options .offline-info-trigger { margin-left: auto; width: 44px; justify-content: center; padding: 6px; }
 .offline-volume { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 2px 6px; color: var(--wave-text-muted); }
-.offline-volume input { flex: 1; min-width: 0; height: 38px; touch-action: auto; }
-.offline-volume output { min-width: 42px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.offline-volume-slot { flex: 1; min-width: 0; height: 38px; }
 .offline-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .offline-info-sheet { position: fixed; z-index: 24; inset: auto 0 0; max-height: min(80dvh, 700px); overflow-y: auto;
   padding: 18px 16px max(20px, env(safe-area-inset-bottom)); border: 1px solid #ffffff24;

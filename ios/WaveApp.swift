@@ -1,4 +1,5 @@
 import UIKit
+import MediaPlayer
 import UniformTypeIdentifiers
 import WebKit
 
@@ -60,6 +61,7 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
 private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private let player: LocalPlayer
     private var web: WKWebView!
+    private let systemVolume = MPVolumeView(frame: .zero)
     private var ready = false
     private var openPlayerOnNextSnapshot = false
     private var importing = false
@@ -132,6 +134,9 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         view.addGestureRecognizer(backGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
+        systemVolume.showsRouteButton = false
+        systemVolume.isHidden = true
+        web.addSubview(systemVolume)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: safe.topAnchor), web.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
@@ -157,6 +162,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         DiagnosticLog.shared.record("webview.process.terminated")
+        systemVolume.isHidden = true
         ready = false
         sentLibrary = nil
         sentQueue = nil
@@ -322,6 +328,20 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if let mode = data["mode"] as? String { player.setReplayGainMode(mode) }
         case "playbackVolume":
             if let volume = data["volume"] as? Double { player.setPlaybackVolume(Float(volume)) }
+        case "systemVolumeFrame":
+            guard data["visible"] as? Bool == true,
+                  let x = data["x"] as? Double, let y = data["y"] as? Double,
+                  let width = data["width"] as? Double, let height = data["height"] as? Double,
+                  [x, y, width, height].allSatisfy(\.isFinite), width > 0, height > 0 else {
+                systemVolume.isHidden = true
+                break
+            }
+            let frame = CGRect(x: x, y: y, width: width, height: height)
+            systemVolume.frame = frame
+            systemVolume.isHidden = !web.bounds.intersects(frame)
+            if !systemVolume.isHidden && (player.preferences.playbackVolume ?? 1) < 1 {
+                player.setPlaybackVolume(1)
+            }
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")

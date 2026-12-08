@@ -247,7 +247,7 @@ function Wave() {
   const [timings, setTimings] = useState<PlaybackTimings>();
   const [queueOpen, setQueueOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
+  const volumeSlot = useRef<HTMLDivElement>(null);
   const queuePanel = useRef<HTMLElement>(null);
   const queueDrag = useRef<{ pointer: number; index: number; id: string } | null>(null);
   const [queueDrop, setQueueDrop] = useState<number>();
@@ -382,15 +382,32 @@ function Wave() {
 
 
   useEffect(() => { setInfoOpen(false); }, [currentId]);
-  useEffect(() => {
-    if (volumeDraft === null) return;
-    if (Math.abs((state?.preferences.playbackVolume ?? 1) - volumeDraft) < .001) {
-      setVolumeDraft(null);
-      return;
-    }
-    const timer = window.setTimeout(() => send('playbackVolume', { volume: volumeDraft }), 120);
-    return () => window.clearTimeout(timer);
-  }, [volumeDraft, state?.preferences.playbackVolume]);
+  useLayoutEffect(() => {
+    if (!expanded || !currentId) return;
+    const slot = volumeSlot.current;
+    if (!slot) return;
+    const scroll = slot.closest('.offline-player-scroll');
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const rect = slot.getBoundingClientRect();
+      send('systemVolumeFrame', { visible: true, x: rect.left,
+        y: rect.top, width: rect.width, height: rect.height });
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    update();
+    scroll?.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    const observer = new ResizeObserver(schedule);
+    observer.observe(slot);
+    return () => {
+      scroll?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      send('systemVolumeFrame', { visible: false });
+    };
+  }, [expanded, currentId]);
 
   useEffect(() => {
     window.waveState = (next) => {
@@ -1269,13 +1286,9 @@ function Wave() {
             </div>
           </div>}
           {transport(expanded)}
-          {expanded && <label className="offline-volume"><Volume2 size={19} aria-hidden="true" />
-            <span className="offline-sr-only">Volume de Wave Player</span>
-            <input type="range" min="0" max="100" step="1" aria-label="Volume de Wave Player"
-              value={Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))}
-              onChange={event => setVolumeDraft(Number(event.target.value) / 100)} />
-            <output>{Math.round(100 * (volumeDraft ?? state.preferences.playbackVolume ?? 1))} %</output>
-          </label>}
+          {expanded && <div className="offline-volume"><Volume2 size={19} aria-hidden="true" />
+            <div className="offline-volume-slot" ref={volumeSlot} aria-hidden="true" />
+          </div>}
           {expanded && !pendingPlay && state.message.startsWith('Lecture impossible') && <p role="status">{state.message}</p>}
           {expanded && !peaks && <small className="offline-waveform-status" role="status">
             {waveform?.id === current.id ? 'Waveform indisponible pour ce fichier.' : 'Analyse de la waveform…'}
