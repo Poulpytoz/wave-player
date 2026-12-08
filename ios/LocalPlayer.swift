@@ -76,7 +76,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             listenedSeconds = state.currentPlaySeconds ?? 0
             countedCurrentPlay = state.currentPlayCounted ?? false
         }
-        if library.canCleanUnindexedMedia { library.cleanUnindexedMedia(state) }
+        if !state.tracks.isEmpty && library.canCleanUnindexedMedia { library.cleanUnindexedMedia(state) }
         UIApplication.shared.isIdleTimerDisabled = preferences.keepScreenOn
         configureCommands()
         let center = NotificationCenter.default
