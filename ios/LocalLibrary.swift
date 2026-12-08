@@ -153,13 +153,18 @@ struct BackupImportFilter {
         entriesBySize = Dictionary(grouping: entries, by: \.size)
     }
 
-    func includes(size: Int, path: String, digest: String) -> Bool {
-        guard let entries = entriesBySize[size] else { return false }
+    func includes(size: Int, path: String, digest: () throws -> String) throws -> String? {
+        guard let entries = entriesBySize[size] else { throw ImportError.notInBackup }
         let filename = (path as NSString).lastPathComponent
-        return entries.contains { entry in
-            if let expected = entry.digest { return expected == digest }
-            return entry.path == path || entry.path == filename
-        }
+        let pathMatches = entries.filter { $0.path == path || $0.path == filename }
+        // Old backups contain digests; only read the whole audio file when matching
+        // one of those entries actually needs its digest.
+        if pathMatches.contains(where: { $0.digest == nil }) { return nil }
+        let expected = entries.compactMap(\.digest)
+        guard !expected.isEmpty else { throw ImportError.notInBackup }
+        let actual = try digest()
+        guard expected.contains(actual) else { throw ImportError.notInBackup }
+        return actual
     }
 }
 
@@ -494,9 +499,9 @@ struct LocalLibrary {
                     let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw ImportError.unsupported }
                     if let filter, values.fileSize.flatMap({ filter.entriesBySize[$0] }) == nil { throw ImportError.notInBackup }
-                    let hash = try ImportFingerprints.digest(of: url)
-                    if let filter, !filter.includes(size: values.fileSize ?? 0, path: relativePath ?? source.lastPathComponent,
-                                                    digest: hash) { throw ImportError.notInBackup }
+                    let hash = try filter?.includes(size: values.fileSize ?? 0,
+                        path: relativePath ?? source.lastPathComponent,
+                        digest: { try ImportFingerprints.digest(of: url) })
                     let waveRoot = waveMP3.resolvingSymlinksInPath().pathComponents
                     let filePath = source.resolvingSymlinksInPath().pathComponents
                     let reference: AudioReference
