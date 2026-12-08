@@ -118,10 +118,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     @discardableResult
     func addImports(_ tracks: [LocalTrack], failures: [String],
                     folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false,
-                    updated: [LocalTrack] = [], missing: Set<String> = []) -> Bool {
+                    updated: [LocalTrack] = [], moved: [RelocatedTrack] = [],
+                    missing: Set<String> = []) -> Bool {
         let original = state
         state.tracks += tracks
-        let changed = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let changed = Dictionary((updated + moved.map(\.track)).map { ($0.id, $0) },
+                                 uniquingKeysWith: { _, latest in latest })
         var invalidated: [String] = []
         for index in state.tracks.indices {
             let old = state.tracks[index]
@@ -140,18 +142,26 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             state.importedFolders = saved.values.sorted { $0.path < $1.path }
         }
         state.position = position
+        var previousReferences: [(String, Data)] = []
         do {
+            for move in moved {
+                previousReferences.append((move.track.id, try library.replaceReference(for: move)))
+            }
             try library.save(state)
             message = (cancelled ? "Import interrompu. " : "") + "\(previouslySaved + tracks.count) morceau(x) importé(s)."
             if !failures.isEmpty {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
             }
-            if !updated.isEmpty || !missing.isEmpty {
-                message += " \(updated.count) fichier(s) actualisé(s), \(missing.count) indisponible(s)."
+            if !updated.isEmpty || !moved.isEmpty || !missing.isEmpty {
+                message += " \(updated.count) actualisé(s), \(moved.count) déplacé(s), \(missing.count) indisponible(s)."
             }
             invalidated.forEach { library.invalidateWaveform($0) }
         } catch {
+            for (id, data) in previousReferences.reversed() {
+                do { try library.restoreReference(data, id: id) }
+                catch { DiagnosticLog.shared.record("import.reference.rollback.failed", error: error) }
+            }
             state = original
             tracks.forEach { library.discard($0) }
             message = "Import annulé : impossible d’enregistrer l’index."

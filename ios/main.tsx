@@ -67,7 +67,7 @@ declare global {
   }
 }
 
-type ImportProgress = { detected: number; processed: number; imported: number; skipped: number; failed: number; updated: number; elapsedSeconds: number; stage: string };
+type ImportProgress = { detected: number; processed: number; imported: number; skipped: number; failed: number; updated: number; moved: number; elapsedSeconds: number; stage: string };
 
 const views = ['tracks', 'artists', 'albums', 'playlists'] as const;
 const collectionCards = [
@@ -910,7 +910,7 @@ function Wave() {
           </button>
         </div>
         {state.tracks.some(track => track.unavailable) && <p role="status">{state.tracks.filter(track => track.unavailable).length} fichier(s) indisponible(s) lors du dernier scan. Les favoris et statistiques sont conservés.</p>}
-        {state.importing && importProgress && <p role="status">{importProgress.stage} · {importProgress.processed} traités, {importProgress.detected} détectés, {importProgress.imported} indexés, {importProgress.updated} actualisés, {importProgress.skipped} ignorés, {importProgress.failed} en erreur · {importProgress.elapsedSeconds} s</p>}
+        {state.importing && importProgress && <p role="status">{importProgress.stage} · {importProgress.processed} traités, {importProgress.detected} détectés, {importProgress.imported} indexés, {importProgress.updated} actualisés, {importProgress.moved} déplacés, {importProgress.skipped} ignorés, {importProgress.failed} en erreur · {importProgress.elapsedSeconds} s</p>}
         <small>Wave Player lit les fichiers à leur emplacement d’origine. Utilise « Actualiser les dossiers enregistrés » pour ajouter les nouveaux titres et vérifier ceux déjà indexés.</small></>}
         {settingsSection === 'waveform' && <>
           <div className="offline-settings-actions"><button disabled={!state.tracks.length || Boolean(state.waveformBatch && state.waveformBatch.completed < state.waveformBatch.total)}

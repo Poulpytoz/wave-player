@@ -889,7 +889,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 self.importing = false
                 let committed = self.player.addImports(result.tracks, failures: failures,
                     folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled,
-                    updated: result.updated, missing: result.missing)
+                    updated: result.updated, moved: result.moved, missing: result.missing)
                 if let currentSession, committed, !cancellation.isCancelled, failures.isEmpty {
                     do {
                         try library.discardImportSession()

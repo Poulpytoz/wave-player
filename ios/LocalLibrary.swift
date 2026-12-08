@@ -13,8 +13,8 @@ struct LocalTrack: Codable, Equatable {
     var albumArtist: String
     var genre: [String]
     var duration: Double
-    let relPath: String
-    let filename: String
+    var relPath: String
+    var filename: String
     var size: Int
     let addedAt: String
     var coverUrl: String?
@@ -27,6 +27,7 @@ struct LocalTrack: Codable, Equatable {
     var importSessionId: String? = nil
     var sourceModifiedAt: Date? = nil
     var unavailable: Bool? = nil
+    var fileIdentity: String? = nil
 }
 
 private struct AudioReference: Codable {
@@ -168,6 +169,12 @@ private struct ImportEntryKey: Hashable {
     let modifiedAt: Date?
 }
 
+struct RelocatedTrack {
+    let track: LocalTrack
+    let bookmark: Data?
+    let relativeComponents: [String]
+}
+
 struct LibraryBackupEntry: Codable {
     let id: String
     let path: String
@@ -208,6 +215,7 @@ struct ImportProgress: Encodable {
     var skipped = 0
     var failed = 0
     var updated = 0
+    var moved = 0
     var elapsedSeconds = 0
     var stage = "Recherche des fichiers"
 }
@@ -395,6 +403,28 @@ struct LocalLibrary {
         try? FileManager.default.removeItem(at: trackDirectory(id).appendingPathComponent("waveform-v2.json"))
     }
 
+    func replaceReference(for move: RelocatedTrack) throws -> Data {
+        guard move.relativeComponents.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("/") })
+            else { throw CocoaError(.fileReadInvalidFileName) }
+        let target = trackDirectory(move.track.id).appendingPathComponent("source.json")
+        let previous = try Data(contentsOf: target)
+        let reference = AudioReference(bookmark: move.bookmark, relativeComponents: move.relativeComponents)
+        try JSONEncoder().encode(reference).write(to: target,
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return previous
+    }
+
+    func restoreReference(_ data: Data, id: String) throws {
+        try data.write(to: trackDirectory(id).appendingPathComponent("source.json"),
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private static func fileIdentity(_ values: URLResourceValues) -> String? {
+        guard let volume = values.volumeIdentifier as? NSNumber,
+              let file = values.fileResourceIdentifier as? NSNumber else { return nil }
+        return "\(volume):\(file)"
+    }
+
     func cleanUnindexedMedia(_ index: LocalIndex) {
         let known = Set(index.tracks.map(\.id))
         let directories = (try? FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil)) ?? []
@@ -409,16 +439,21 @@ struct LocalLibrary {
                          cancellation: ImportCancellation,
                          progress: (ImportProgress) -> Void,
                          checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
-        -> (tracks: [LocalTrack], updated: [LocalTrack], missing: Set<String>,
+        -> (tracks: [LocalTrack], updated: [LocalTrack], moved: [RelocatedTrack], missing: Set<String>,
             failures: [String], folders: [ImportedFolder]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
-                                         .fileSizeKey, .contentModificationDateKey]
+                                         .fileSizeKey, .contentModificationDateKey,
+                                         .fileResourceIdentifierKey, .volumeIdentifierKey]
         let completed = Set(existing.filter { session != nil && $0.importSessionId == session?.id }
             .map { ImportEntryKey(path: $0.relPath, size: $0.size, modifiedAt: $0.sourceModifiedAt) })
         let byPath = Dictionary(grouping: existing, by: \.relPath)
+        let byIdentity = Dictionary(grouping: existing.compactMap { track -> (String, LocalTrack)? in
+            track.fileIdentity.map { ($0, track) }
+        }, by: { $0.0 })
         var tracks: [LocalTrack] = []
         var updates: [LocalTrack] = []
+        var moved: [RelocatedTrack] = []
         var seen = Set<String>()
         var scannedFolders = Set<String>()
         var inaccessibleFolders = Set<String>()
@@ -449,12 +484,13 @@ struct LocalLibrary {
             usedNames.insert(name)
         }
         func add(_ url: URL, path: String? = nil, folder: String? = nil,
-                 bookmark: Data? = nil, relative: [String] = [], modifiedAt: Date? = nil) throws {
+                 bookmark: Data? = nil, relative: [String] = [], modifiedAt: Date? = nil,
+                 identity: String? = nil) throws {
             do {
                 let track = try autoreleasepool {
                     try indexTrack(url, relativePath: path, folderName: folder, bookmark: bookmark,
                                    relativeComponents: relative, filter: filter, sessionId: session?.id,
-                                   modifiedAt: modifiedAt)
+                                   modifiedAt: modifiedAt, identity: identity)
                 }
                 tracks.append(track)
             } catch ImportError.notInBackup {
@@ -541,6 +577,35 @@ struct LocalLibrary {
                                 status.skipped += 1
                                 continue
                             }
+                            if incremental, let identity = Self.fileIdentity(attributes),
+                               let matches = byIdentity[identity], matches.count == 1 {
+                                let old = matches[0].1
+                                let previousComponents = old.relPath.split(separator: "/").dropFirst().map(String.init)
+                                let previousURL = previousComponents.reduce(source) { $0.appendingPathComponent($1) }
+                                if old.libraryFolderId == "folder:" + name, old.relPath != path,
+                                   (isWaveMP3 || folder.bookmark != nil),
+                                   !previousComponents.isEmpty, !seen.contains(old.id),
+                                   !manager.fileExists(atPath: previousURL.path) {
+                                    let player = try autoreleasepool { try AVAudioPlayer(contentsOf: file) }
+                                    guard player.duration.isFinite, player.duration > 0 else { throw ImportError.unsupported }
+                                    var relocated = old
+                                    relocated.relPath = path
+                                    relocated.filename = file.lastPathComponent
+                                    relocated.size = attributes.fileSize ?? 0
+                                    relocated.duration = player.duration
+                                    relocated.sourceModifiedAt = attributes.contentModificationDate
+                                    relocated.unavailable = false
+                                    if old.size != relocated.size || old.sourceModifiedAt != relocated.sourceModifiedAt {
+                                        relocated.contentDigest = nil
+                                    }
+                                    moved.append(RelocatedTrack(track: relocated, bookmark: folder.bookmark,
+                                                               relativeComponents: Array(relative)))
+                                    seen.insert(old.id)
+                                    status.moved += 1
+                                    status.processed += 1
+                                    continue
+                                }
+                            }
                             if completed.contains(ImportEntryKey(path: path, size: attributes.fileSize ?? 0,
                                                                   modifiedAt: attributes.contentModificationDate)) {
                                 status.processed += 1
@@ -548,7 +613,8 @@ struct LocalLibrary {
                                 continue
                             }
                             try add(file, path: path, folder: name, bookmark: folder.bookmark,
-                                    relative: Array(relative), modifiedAt: attributes.contentModificationDate)
+                                    relative: Array(relative), modifiedAt: attributes.contentModificationDate,
+                                    identity: Self.fileIdentity(attributes))
                             status.processed += 1
                         } catch {
                             failures.append(Self.importFailure(file, error))
@@ -574,7 +640,8 @@ struct LocalLibrary {
                                                           modifiedAt: values.contentModificationDate)) {
                         status.skipped += 1
                     } else {
-                        try add(source, modifiedAt: values.contentModificationDate)
+                        try add(source, modifiedAt: values.contentModificationDate,
+                                identity: Self.fileIdentity(values))
                     }
                     status.processed += 1
                 }
@@ -602,7 +669,7 @@ struct LocalLibrary {
             (scannedFolders.contains($0.libraryFolderName) || inaccessibleFolders.contains($0.libraryFolderName)) &&
             $0.libraryFolderId == "folder:" + $0.libraryFolderName && !seen.contains($0.id)
         }.map(\.id)) : []
-        return (tracks, updates, missing, failures, folders)
+        return (tracks, updates, moved, missing, failures, folders)
     }
 
     private static func importFailure(_ file: URL, _ error: Error) -> String {
@@ -672,7 +739,8 @@ struct LocalLibrary {
 
     private func indexTrack(_ source: URL, relativePath: String?, folderName: String?, bookmark: Data?,
                             relativeComponents: [String],
-                            filter: BackupImportFilter?, sessionId: String?, modifiedAt: Date?) throws -> LocalTrack {
+                            filter: BackupImportFilter?, sessionId: String?, modifiedAt: Date?,
+                            identity: String?) throws -> LocalTrack {
         let ext = source.pathExtension.lowercased()
         guard Self.formats.contains(ext) else { throw ImportError.unsupported }
         let id = UUID().uuidString
@@ -720,7 +788,7 @@ struct LocalLibrary {
                         size: values.fileSize ?? 0, addedAt: ISO8601DateFormatter().string(from: Date()), coverUrl: cover,
                         libraryFolderId: folderName.map { "folder:" + $0 } ?? "imports", libraryFolderName: folderName ?? "Imports",
                         replayGain: LocalReplayGain(url: url), contentDigest: hash, referencedAudio: true,
-                        importSessionId: sessionId, sourceModifiedAt: modifiedAt)
+                        importSessionId: sessionId, sourceModifiedAt: modifiedAt, fileIdentity: identity)
                     result = applyTags(to: track, asset: asset)
                 } catch { readError = error }
             }
