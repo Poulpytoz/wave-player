@@ -116,7 +116,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func addImports(_ tracks: [LocalTrack], failures: [String],
-                    folders: [ImportedFolder], previouslySaved: Int = 0) {
+                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false) {
         let original = state
         state.tracks += tracks
         if !folders.isEmpty {
@@ -127,7 +127,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.position = position
         do {
             try library.save(state)
-            message = "\(previouslySaved + tracks.count) morceau(x) importé(s)."
+            message = (cancelled ? "Import interrompu. " : "") + "\(previouslySaved + tracks.count) morceau(x) importé(s)."
             if !failures.isEmpty {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }

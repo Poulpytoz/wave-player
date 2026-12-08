@@ -65,6 +65,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var ready = false
     private var openPlayerOnNextSnapshot = false
     private var importing = false
+    private var activeImport: ImportCancellation?
     private var rescanning = false
     private var restoringBackup = false
     private var sentLibrary: LibrarySnapshot?
@@ -199,6 +200,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             prepareUpcomingWaveform()
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
+        case "cancelImport":
+            guard !restoringBackup else { return }
+            activeImport?.cancel()
+            pendingAudio.removeAll()
         case "indexWaveMP3":
             guard !importing, !restoringBackup else { return }
             do {
@@ -783,6 +788,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil, completion: @escaping () -> Void) {
         let started = Date()
         DiagnosticLog.shared.record("import.started")
+        let cancellation = ImportCancellation()
+        activeImport = cancellation
         importing = true
         sendState()
         let library = player.library
@@ -791,7 +798,15 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var saved = 0
             var saveFailures: [String] = []
-            let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders, filter: filter) { tracks, folders in
+            let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders,
+                filter: filter, cancellation: cancellation, progress: { [weak self] status in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.activeImport === cancellation,
+                              let data = try? JSONEncoder().encode(status),
+                              let json = String(data: data, encoding: .utf8) else { return }
+                        self.web.evaluateJavaScript("window.waveImportProgress?.(\(json))")
+                    }
+                }) { tracks, folders in
                 let committed = DispatchQueue.main.sync { [weak self] () -> Set<String> in
                     guard let self else { return [] }
                     self.player.addImports(tracks, failures: [], folders: folders)
@@ -808,9 +823,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 milliseconds: Int(Date().timeIntervalSince(started) * 1000))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.activeImport = nil
                 self.importing = false
                 self.player.addImports(result.tracks, failures: failures,
-                    folders: result.folders, previouslySaved: previouslySaved)
+                    folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled)
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()

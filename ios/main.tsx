@@ -61,9 +61,12 @@ declare global {
     wavePeaks: (result: { id: string; peaks?: number[] }) => void;
     wavePlayComplete: (request: number, started: boolean) => void;
     waveBatchProgress: (total: number, completed: number, failed: number) => void;
+    waveImportProgress: (progress: ImportProgress) => void;
     webkit?: { messageHandlers: { wave: { postMessage: (message: object) => void } } };
   }
 }
+
+type ImportProgress = { detected: number; processed: number; imported: number; skipped: number; failed: number; elapsedSeconds: number; stage: string };
 
 const views = ['tracks', 'artists', 'albums', 'playlists'] as const;
 const collectionCards = [
@@ -198,6 +201,7 @@ function groupTracks(tracks: Track[]) {
 
 function Wave() {
   const [state, setState] = useState<Snapshot>();
+  const [importProgress, setImportProgress] = useState<ImportProgress>();
   const [position, setPosition] = useState(0);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -432,6 +436,7 @@ function Wave() {
     window.waveBatchProgress = (total, completed, failed) => {
       setState(previous => previous && { ...previous, waveformBatch: { total, completed, failed } });
     };
+    window.waveImportProgress = setImportProgress;
     window.waveSeekComplete = (request, seconds) => {
       if (request !== pendingSeek.current) return;
       pendingSeek.current = null;
@@ -890,10 +895,14 @@ function Wave() {
           <button disabled={state.importing} onClick={() => send('importFolder')}>
             <Folder size={17} /> Importer un dossier
           </button>
+          {state.importing && !state.restoringBackup && <button type="button" onClick={() => send('cancelImport')}>
+            Annuler l'import
+          </button>}
           <button disabled={state.rescanning || !state.tracks.length} onClick={() => send('rescanTags')}>
             {state.rescanning ? 'Lecture des tags…' : 'Relire les tags de la collection'}
           </button>
         </div>
+        {state.importing && importProgress && <p role="status">{importProgress.stage} · {importProgress.processed} traités, {importProgress.detected} détectés, {importProgress.imported} indexés, {importProgress.skipped} ignorés, {importProgress.failed} en erreur · {importProgress.elapsedSeconds} s</p>}
         <small>Wave Player indexe les morceaux depuis Fichiers et les lit à leur emplacement d’origine. Sélectionne à nouveau un dossier pour actualiser son index.</small></>}
         {settingsSection === 'waveform' && <>
           <div className="offline-settings-actions"><button disabled={!state.tracks.length || Boolean(state.waveformBatch && state.waveformBatch.completed < state.waveformBatch.total)}

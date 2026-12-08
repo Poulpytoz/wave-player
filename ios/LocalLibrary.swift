@@ -168,6 +168,33 @@ struct BackupImportFilter {
     }
 }
 
+struct ImportProgress: Encodable {
+    var detected = 0
+    var processed = 0
+    var imported = 0
+    var skipped = 0
+    var failed = 0
+    var elapsedSeconds = 0
+    var stage = "Recherche des fichiers"
+}
+
+final class ImportCancellation {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 struct LocalListeningStats: Codable, Equatable {
     let trackId: String
     var playCount: Int
@@ -313,13 +340,17 @@ struct LocalLibrary {
     }
 
     func importDocuments(_ urls: [URL], existing: [LocalTrack], existingFolders: [ImportedFolder],
-                         filter: BackupImportFilter?, checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
+                         filter: BackupImportFilter?, cancellation: ImportCancellation,
+                         progress: (ImportProgress) -> Void,
+                         checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
         -> (tracks: [LocalTrack], failures: [String], folders: [ImportedFolder]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         var tracks: [LocalTrack] = []
         var failures: [String] = []
         var checkpointed = 0
+        var status = ImportProgress()
+        let started = Date()
         var folders: [ImportedFolder] = []
         var knownFolders: [String: ImportedFolder] = [:]
         var usedNames = Set<String>()
@@ -350,10 +381,13 @@ struct LocalLibrary {
                 }
                 tracks.append(track)
             } catch ImportError.notInBackup {
+                status.skipped += 1
                 return
             }
         }
         for source in urls {
+            if cancellation.isCancelled { break }
+            status.stage = "Indexation"
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             do {
@@ -374,43 +408,66 @@ struct LocalLibrary {
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
                         failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
+                        status.failed += 1
                         return true
                     }
                     guard let enumerator else { throw CocoaError(.fileReadNoPermission) }
                     for case let file as URL in enumerator {
+                        if cancellation.isCancelled { break }
                         do {
                             let attributes = try file.resourceValues(forKeys: keys)
                             if attributes.isSymbolicLink == true { enumerator.skipDescendants(); continue }
                             guard attributes.isRegularFile == true,
                                   Self.formats.contains(file.pathExtension.lowercased()) else { continue }
-                            if let filter, attributes.fileSize.flatMap({ filter.entriesBySize[$0] }) == nil { continue }
+                            status.detected += 1
+                            if let filter, attributes.fileSize.flatMap({ filter.entriesBySize[$0] }) == nil {
+                                status.processed += 1
+                                status.skipped += 1
+                                continue
+                            }
                             let relative = file.pathComponents.dropFirst(source.pathComponents.count)
                             let path = ([name] + Array(relative)).joined(separator: "/")
                             try add(file, path: path, folder: name, bookmark: folder.bookmark, relative: Array(relative))
+                            status.processed += 1
                         } catch {
                             failures.append(Self.importFailure(file, error))
+                            status.failed += 1
+                            status.processed += 1
                         }
+                        status.imported = checkpointed + tracks.count
                         if tracks.count >= 20 {
                             checkpoint(tracks, folders)
                             checkpointed += tracks.count
                             tracks.removeAll(keepingCapacity: true)
+                            status.elapsedSeconds = Int(Date().timeIntervalSince(started))
+                            progress(status)
                         }
                     }
                     if filter == nil && tracks.count + failures.count + checkpointed == startCount {
                         failures.append(name + " (aucun fichier audio compatible)")
                     }
                 } else {
+                    status.detected += 1
                     try add(source)
+                    status.processed += 1
                 }
             } catch {
                 failures.append(Self.importFailure(source, error))
+                status.failed += 1
+                status.processed += 1
             }
             if tracks.count >= 20 {
                 checkpoint(tracks, folders)
                 checkpointed += tracks.count
                 tracks.removeAll(keepingCapacity: true)
             }
+            status.imported = checkpointed + tracks.count
+            status.elapsedSeconds = Int(Date().timeIntervalSince(started))
+            progress(status)
         }
+        status.stage = cancellation.isCancelled ? "Import annulé" : "Import terminé"
+        status.elapsedSeconds = Int(Date().timeIntervalSince(started))
+        progress(status)
         return (tracks, failures, folders)
     }
 
