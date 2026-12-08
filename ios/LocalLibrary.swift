@@ -81,12 +81,12 @@ struct LocalIndex: Codable {
     var importedFolders: [ImportedFolder]?
 }
 
-struct DailyListening: Codable {
+struct DailyListening: Codable, Equatable {
     var seconds = 0.0
     var plays = 0
 }
 
-struct LocalBookmark: Codable {
+struct LocalBookmark: Codable, Equatable {
     let id: String
     let seconds: Double
 }
@@ -123,7 +123,7 @@ struct LibraryBackup: Codable {
     var folders: [ImportedFolder]?
 }
 
-struct ImportedFolder: Codable {
+struct ImportedFolder: Codable, Equatable {
     let path: String
     let bookmark: Data?
     var displayName: String?
@@ -265,11 +265,50 @@ struct LocalLibrary {
     }
 
     func load() throws -> LocalIndex {
-        do {
-            return try JSONDecoder().decode(LocalIndex.self, from: Data(contentsOf: root.appendingPathComponent("index.json")))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        let legacy = root.appendingPathComponent("index.json")
+        let database = root.appendingPathComponent("library.sqlite")
+        if FileManager.default.fileExists(atPath: database.path) {
+            let repository = try SQLiteLibrary(root: root)
+            if repository.isMigrated { return try repository.load() }
+        }
+        guard FileManager.default.fileExists(atPath: legacy.path) else {
+            // An interrupted migration must never appear to be a new empty library.
+            if FileManager.default.fileExists(atPath: database.path) { throw SQLiteLibrary.Failure.invalidMigration }
             return LocalIndex()
         }
+        let original = try Data(contentsOf: legacy)
+        let index = try JSONDecoder().decode(LocalIndex.self, from: original)
+        let safety = root.appendingPathComponent("index.pre-sqlite.json")
+        if !FileManager.default.fileExists(atPath: safety.path) {
+            try original.write(to: safety, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            guard try Data(contentsOf: safety) == original else { throw SQLiteLibrary.Failure.invalidMigration }
+        }
+        do {
+            let repository = try SQLiteLibrary(root: root)
+            try repository.save(index, verifyRoundTrip: true)
+            let migrated = try repository.load()
+            guard migrated.tracks.map(\.id) == index.tracks.map(\.id),
+                  migrated.playlists.map(\.id) == index.playlists.map(\.id),
+                  migrated.queue == index.queue, migrated.favorites == index.favorites,
+                  (migrated.importedFolders?.map(\.path) ?? []) == (index.importedFolders?.map(\.path) ?? []),
+                  migrated.listening?.count == index.listening?.count,
+                  migrated.dailyListening?.count == index.dailyListening?.count,
+                  migrated.bookmarks?.count == index.bookmarks?.count,
+                  migrated.searchHistory == index.searchHistory else {
+                throw SQLiteLibrary.Failure.invalidMigration
+            }
+            return migrated
+        } catch {
+            DiagnosticLog.shared.record("library.sqlite.migration.failed", error: error)
+            // JSON remains authoritative until a complete verified migration.
+            return index
+        }
+    }
+
+    var canCleanUnindexedMedia: Bool {
+        let database = root.appendingPathComponent("library.sqlite")
+        guard FileManager.default.fileExists(atPath: database.path) else { return false }
+        return (try? SQLiteLibrary(root: root).load()) != nil
     }
 
     var backupExcluded: Bool {
@@ -305,8 +344,23 @@ struct LocalLibrary {
     }
 
     func save(_ index: LocalIndex) throws {
-        try JSONEncoder().encode(index).write(to: root.appendingPathComponent("index.json"),
-                                             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let repository = try SQLiteLibrary(root: root)
+        if repository.isMigrated {
+            try repository.save(index)
+        } else {
+            try JSONEncoder().encode(index).write(to: root.appendingPathComponent("index.json"),
+                                                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+
+    /// Prepare a downgrade to an IPA that only understands index.json. The
+    /// original pre-migration snapshot remains available separately.
+    func prepareLegacyRollback(_ index: LocalIndex) throws {
+        guard try SQLiteLibrary(root: root).isMigrated else { throw SQLiteLibrary.Failure.invalidMigration }
+        let destination = root.appendingPathComponent("index.json")
+        let encoded = try JSONEncoder().encode(index)
+        try encoded.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard try Data(contentsOf: destination) == encoded else { throw SQLiteLibrary.Failure.invalidMigration }
     }
 
     private var importSessionURL: URL { root.appendingPathComponent("import-session.json") }

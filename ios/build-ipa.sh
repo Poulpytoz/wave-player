@@ -1,12 +1,4 @@
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-
-npx --no-install tsc -p ios/tsconfig.json
-npx --no-install vite build --config vite.ios.config.ts
-
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+-rf "$stage"' EXIT
 app="$stage/Payload/WavePlayer.app"
 mkdir -p "$app/Web"
 cp ios/Info.plist "$app/Info.plist"
@@ -21,7 +13,7 @@ fi
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O \
   -sdk "$sdk" -target arm64-apple-ios16.0 \
-  -o "$app/WavePlayer" ios/DiagnosticLog.swift ios/LocalLibrary.swift ios/ReplayGain.swift ios/EqualizedAudioPlayer.swift ios/LocalPlayer.swift ios/WaveApp.swift
+  -lsqlite3 -o "$app/WavePlayer" ios/DiagnosticLog.swift ios/SQLiteLibrary.swift ios/LocalLibrary.swift ios/ReplayGain.swift ios/EqualizedAudioPlayer.swift ios/LocalPlayer.swift ios/WaveApp.swift
 
 plutil -lint "$app/Info.plist"
 test "$(xcrun lipo -archs "$app/WavePlayer")" = "arm64"

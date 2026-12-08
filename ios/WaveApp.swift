@@ -251,6 +251,15 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "exportPreferences": exportPreferences()
         case "importPreferences": importPreferences()
         case "exportLibrary": exportBackup(player.libraryBackup(), filename: "WavePlayer-Bibliotheque.json")
+        case "prepareLegacyRollback":
+            do {
+                try player.prepareLegacyRollback()
+                backupStatus = "Index compatible avec l'ancienne IPA préparé. Installe l'ancienne version sans supprimer l'application."
+            } catch {
+                DiagnosticLog.shared.record("library.rollback.failed", error: error)
+                backupStatus = "Impossible de préparer le retour à l'ancienne IPA."
+            }
+            sendState()
         case "exportDiagnostics": exportDiagnostics()
         case "readDiagnostics": sendDiagnostics()
         case "clearDiagnostics":

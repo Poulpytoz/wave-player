@@ -76,7 +76,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             listenedSeconds = state.currentPlaySeconds ?? 0
             countedCurrentPlay = state.currentPlayCounted ?? false
         }
-        library.cleanUnindexedMedia(state)
+        if library.canCleanUnindexedMedia { library.cleanUnindexedMedia(state) }
         UIApplication.shared.isIdleTimerDisabled = preferences.keepScreenOn
         configureCommands()
         let center = NotificationCenter.default
@@ -102,6 +102,15 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             message = "Impossible d’enregistrer la bibliothèque."
             changed?()
         }
+    }
+
+    func prepareLegacyRollback() throws {
+        rememberLongTrackPosition()
+        state.position = position
+        state.currentPlaySeconds = listenedSeconds
+        state.currentPlayCounted = countedCurrentPlay
+        try library.save(state)
+        try library.prepareLegacyRollback(state)
     }
 
     private func rememberLongTrackPosition() {

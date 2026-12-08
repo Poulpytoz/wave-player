@@ -980,9 +980,12 @@ function Wave() {
         <div className="offline-storage">
           <p>{state.tracks.length} titres · {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
             .format(audioSize / (audioSize >= 1e9 ? 1e9 : 1e6))} {audioSize >= 1e9 ? 'Go' : 'Mo'} d’audio indexé</p>
-          <p>Le fichier JSON conserve les références aux dossiers source, les favoris, les playlists, les statistiques et les signets. Garde les fichiers audio à leur emplacement d’origine pour pouvoir les lire.</p>
+          <p>La bibliothèque locale conserve les références aux dossiers source, les favoris, les playlists, les statistiques et les signets. Garde les fichiers audio à leur emplacement d’origine pour pouvoir les lire.</p>
           <div className="offline-settings-actions">
             <button onClick={() => send('exportLibrary')}>Sauvegarder la bibliothèque</button>
+            <button disabled={state.importing || state.restoringBackup} onClick={() => send('prepareLegacyRollback')}>
+              Préparer le retour à l'ancienne IPA
+            </button>
             <button disabled={state.importing || state.restoringBackup} onClick={() => send('importPreferences')}>
               {state.restoringBackup ? 'Restauration en cours…' : 'Restaurer une sauvegarde'}
             </button>
