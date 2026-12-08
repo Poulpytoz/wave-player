@@ -41,6 +41,7 @@ export type Snapshot = {
   preferences: Record<PreferenceKey, boolean> & { countedAfterPercent?: number; crossfadeSeconds?: number; replayGainMode?: string; playbackVolume?: number };
   equalizer: EqualizerSettings;
   importing: boolean;
+  recoverableImport?: boolean;
   message: string;
 };
 type LibraryUpdate = Pick<Snapshot, 'tracks' | 'favorites' | 'favoriteDates' | 'playlists' |
@@ -886,18 +887,22 @@ function Wave() {
             onApply={value => send('equalizer', value)} />
         </details>}
         {settingsSection === 'library' && <><div className="offline-settings-actions">
-          <button type="button" disabled={state.importing || state.restoringBackup} onClick={() => send('indexWaveMP3')}>
+          <button type="button" disabled={state.importing || state.restoringBackup || state.recoverableImport} onClick={() => send('indexWaveMP3')}>
             Indexer WaveMP3
           </button>
-          <button disabled={state.importing} onClick={() => send('import')}>
+          <button disabled={state.importing || state.recoverableImport} onClick={() => send('import')}>
             <Download size={17} /> Importer des fichiers
           </button>
-          <button disabled={state.importing} onClick={() => send('importFolder')}>
+          <button disabled={state.importing || state.recoverableImport} onClick={() => send('importFolder')}>
             <Folder size={17} /> Importer un dossier
           </button>
           {state.importing && !state.restoringBackup && <button type="button" onClick={() => send('cancelImport')}>
             Annuler l'import
           </button>}
+          {state.recoverableImport && !state.importing && <>
+            <button type="button" onClick={() => send('resumeImport')}>Reprendre l'import interrompu</button>
+            <button type="button" onClick={() => send('abandonImport')}>Abandonner cette session</button>
+          </>}
           <button disabled={state.rescanning || !state.tracks.length} onClick={() => send('rescanTags')}>
             {state.rescanning ? 'Lecture des tags…' : 'Relire les tags de la collection'}
           </button>

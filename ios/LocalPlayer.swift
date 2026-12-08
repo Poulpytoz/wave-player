@@ -115,8 +115,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    @discardableResult
     func addImports(_ tracks: [LocalTrack], failures: [String],
-                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false) {
+                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false) -> Bool {
         let original = state
         state.tracks += tracks
         if !folders.isEmpty {
@@ -136,8 +137,11 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             state = original
             tracks.forEach { library.discard($0) }
             message = "Import annulé : impossible d’enregistrer l’index."
+            changed?()
+            return false
         }
         changed?()
+        return true
     }
 
     func favorite(_ id: String, on: Bool) {

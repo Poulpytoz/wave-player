@@ -66,6 +66,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var openPlayerOnNextSnapshot = false
     private var importing = false
     private var activeImport: ImportCancellation?
+    private var pendingImportSession: ImportSession?
     private var rescanning = false
     private var restoringBackup = false
     private var sentLibrary: LibrarySnapshot?
@@ -104,6 +105,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     init(player: LocalPlayer) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
+        do { pendingImportSession = try player.library.loadImportSession() }
+        catch {
+            DiagnosticLog.shared.record("import.session.read.failed", error: error)
+            backupStatus = "Impossible de lire la session d'import précédente."
+        }
         importedWaveforms = Set(UserDefaults.standard.stringArray(forKey: Self.waveformBacklogKey) ?? [])
         waveformQueue.maxConcurrentOperationCount = 1
         waveformQueue.qualityOfService = .utility
@@ -200,12 +206,31 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             prepareUpcomingWaveform()
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
+        case "resumeImport":
+            guard !importing, !restoringBackup, let session = pendingImportSession else { return }
+            guard let urls = session.resolve(waveMP3: player.library.waveMP3) else {
+                backupStatus = "Dossier d'import indisponible. Abandonne cette session puis sélectionne de nouveau le dossier."
+                sendState()
+                return
+            }
+            runImport(urls, session: session) { [weak self] in self?.importAudio([]) }
+        case "abandonImport":
+            guard !importing, let session = pendingImportSession else { return }
+            do {
+                try player.library.discardImportSession()
+                if pendingImportSession?.id == session.id { pendingImportSession = nil }
+                backupStatus = "Session d'import abandonnée. Les titres déjà enregistrés restent dans la bibliothèque."
+            } catch {
+                DiagnosticLog.shared.record("import.session.delete.failed", error: error)
+                backupStatus = "Impossible d'abandonner la session d'import."
+            }
+            sendState()
         case "cancelImport":
             guard !restoringBackup else { return }
             activeImport?.cancel()
             pendingAudio.removeAll()
         case "indexWaveMP3":
-            guard !importing, !restoringBackup else { return }
+            guard !importing, !restoringBackup, pendingImportSession == nil else { return }
             do {
                 try player.library.ensureWaveMP3Directory()
                 importAudio([player.library.waveMP3])
@@ -555,7 +580,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func showPicker(folders: Bool) {
-        guard !importing, !restoringBackup, presentedViewController == nil else { return }
+        guard !importing, !restoringBackup, pendingImportSession == nil,
+              presentedViewController == nil else { return }
         let types = Set(LocalLibrary.formats.compactMap { UTType(filenameExtension: $0, conformingTo: .audio) })
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : Array(types.union([.audio])), asCopy: false)
         picker.allowsMultipleSelection = true
@@ -779,13 +805,26 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     func importAudio(_ urls: [URL]) {
         pendingAudio.append(contentsOf: urls)
-        guard !importing, !restoringBackup, !pendingAudio.isEmpty else { return }
+        guard !importing, !restoringBackup, pendingImportSession == nil, !pendingAudio.isEmpty else { return }
         let batch = pendingAudio
         pendingAudio.removeAll()
         runImport(batch) { [weak self] in self?.importAudio([]) }
     }
 
-    private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil, completion: @escaping () -> Void) {
+    private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil,
+                           session resumedSession: ImportSession? = nil, completion: @escaping () -> Void) {
+        var session = resumedSession
+        if filter == nil && session == nil {
+            do {
+                session = try player.library.beginImportSession(batch)
+                pendingImportSession = session
+            } catch {
+                DiagnosticLog.shared.record("import.session.save.failed", error: error)
+                backupStatus = "Impossible d'enregistrer la session d'import. Vérifie l'espace libre et les autorisations des fichiers."
+                sendState()
+                return
+            }
+        }
         let started = Date()
         DiagnosticLog.shared.record("import.started")
         let cancellation = ImportCancellation()
@@ -795,11 +834,12 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let library = player.library
         let existing = player.state.tracks
         let existingFolders = player.state.importedFolders ?? []
+        let currentSession = session
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var saved = 0
             var saveFailures: [String] = []
             let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders,
-                filter: filter, cancellation: cancellation, progress: { [weak self] status in
+                filter: filter, session: currentSession, cancellation: cancellation, progress: { [weak self] status in
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.activeImport === cancellation,
                               let data = try? JSONEncoder().encode(status),
@@ -825,11 +865,18 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 guard let self else { return }
                 self.activeImport = nil
                 self.importing = false
-                self.player.addImports(result.tracks, failures: failures,
+                let committed = self.player.addImports(result.tracks, failures: failures,
                     folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled)
+                if let currentSession, committed, !cancellation.isCancelled, failures.isEmpty {
+                    do {
+                        try library.discardImportSession()
+                        if self.pendingImportSession?.id == currentSession.id { self.pendingImportSession = nil }
+                    } catch { DiagnosticLog.shared.record("import.session.delete.failed", error: error) }
+                }
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()
+                self.sendState()
                 completion()
             }
         }
@@ -855,7 +902,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             repeatMode: state.repeatMode ?? "off", shuffle: state.shuffle ?? false, canAdvance: player.canAdvance,
             preferences: player.preferences,
             equalizer: player.equalizer,
-            importing: importing, message: importing ? "Import en cours…" : player.message)
+            importing: importing, recoverableImport: pendingImportSession != nil,
+            message: importing ? "Import en cours…" : player.message)
         guard let json = try? JSONEncoder().encode(snapshot),
               let string = String(data: json, encoding: .utf8) else { return }
         openPlayerOnNextSnapshot = false
@@ -909,6 +957,7 @@ private struct Snapshot: Encodable {
     let preferences: LocalPreferences
     let equalizer: LocalEqualizer
     let importing: Bool
+    let recoverableImport: Bool
     let message: String
 }
 
