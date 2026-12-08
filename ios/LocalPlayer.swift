@@ -122,12 +122,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                     missing: Set<String> = []) -> Bool {
         let original = state
         state.tracks += tracks
-        let changed = Dictionary((updated + moved.map(\.track)).map { ($0.id, $0) },
+        let changedTracks = Dictionary((updated + moved.map(\.track)).map { ($0.id, $0) },
                                  uniquingKeysWith: { _, latest in latest })
         var invalidated: [String] = []
         for index in state.tracks.indices {
             let old = state.tracks[index]
-            if let next = changed[old.id] {
+            if let next = changedTracks[old.id] {
                 if old.size != next.size || old.sourceModifiedAt != next.sourceModifiedAt && old.sourceModifiedAt != nil {
                     invalidated.append(old.id)
                 }

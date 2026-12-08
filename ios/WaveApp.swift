@@ -840,9 +840,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 pendingImportSession = session
             } catch {
                 DiagnosticLog.shared.record("import.session.save.failed", error: error)
-                backupStatus = "Impossible d'enregistrer la session d'import. Vérifie l'espace libre et les autorisations des fichiers."
+                backupStatus = "Import possible, mais la reprise après fermeture n'est pas disponible pour cette source."
                 sendState()
-                return
             }
         }
         let started = Date()

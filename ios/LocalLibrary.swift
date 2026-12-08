@@ -442,6 +442,7 @@ struct LocalLibrary {
         -> (tracks: [LocalTrack], updated: [LocalTrack], moved: [RelocatedTrack], missing: Set<String>,
             failures: [String], folders: [ImportedFolder]) {
         let manager = FileManager.default
+        let checkpointSize = 100
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
                                          .fileSizeKey, .contentModificationDateKey,
                                          .fileResourceIdentifierKey, .volumeIdentifierKey]
@@ -563,6 +564,7 @@ struct LocalLibrary {
                                         changed.duration = player.duration
                                         changed.sourceModifiedAt = attributes.contentModificationDate
                                         changed.contentDigest = nil
+                                        changed.replayGain = LocalReplayGain(url: file)
                                         changed.unavailable = false
                                         updates.append(changed)
                                         status.updated += 1
@@ -597,6 +599,7 @@ struct LocalLibrary {
                                     relocated.unavailable = false
                                     if old.size != relocated.size || old.sourceModifiedAt != relocated.sourceModifiedAt {
                                         relocated.contentDigest = nil
+                                        relocated.replayGain = LocalReplayGain(url: file)
                                     }
                                     moved.append(RelocatedTrack(track: relocated, bookmark: folder.bookmark,
                                                                relativeComponents: Array(relative)))
@@ -622,7 +625,7 @@ struct LocalLibrary {
                             status.processed += 1
                         }
                         status.imported = checkpointed + tracks.count
-                        if tracks.count >= 20 {
+                        if tracks.count >= checkpointSize {
                             checkpoint(tracks, folders)
                             checkpointed += tracks.count
                             tracks.removeAll(keepingCapacity: true)
@@ -653,7 +656,7 @@ struct LocalLibrary {
                 status.failed += 1
                 status.processed += 1
             }
-            if tracks.count >= 20 {
+            if tracks.count >= checkpointSize {
                 checkpoint(tracks, folders)
                 checkpointed += tracks.count
                 tracks.removeAll(keepingCapacity: true)

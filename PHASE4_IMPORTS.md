@@ -3,7 +3,7 @@
 ## Comportement
 
 - L'import ordinaire ne lit plus chaque fichier entier pour son SHA-256. La restauration d'une ancienne sauvegarde conserve la comparaison d'empreintes lorsque son entrée en contient une.
-- L'import est traité par lots de 20 avec progression, erreurs et annulation. Les lots déjà validés restent dans `index.json`.
+- L'import est traité par lots de 100 avec progression, erreurs et annulation. Les lots déjà validés restent dans `index.json`. Un lot interrompu avant validation sera repris après relance.
 - Une session locale `import-session.json` conserve les références aux sources. Après fermeture forcée, « Reprendre l'import interrompu » réénumère les sources et ignore uniquement les fichiers déjà validés par cette session avec le même chemin, la même taille et la même date de modification. « Abandonner cette session » ne retire aucun titre ni MP3.
 - « Actualiser les dossiers enregistrés » détecte les nouveaux fichiers et les changements de taille ou de date. Les fichiers modifiés sont revérifiés sans remplacer les titres, artistes ou pochettes personnalisés. Leur waveform est invalidée après l'enregistrement de l'index. Un titre absent reste dans la bibliothèque avec ses favoris et statistiques et apparaît comme indisponible. Un déplacement dans le même dossier enregistré conserve l'identifiant si le volume et le fichier fournissent une identité stable et unique.
 
@@ -12,6 +12,7 @@
 - Un déplacement ne peut être associé automatiquement à l'ancien identifiant si la source ne fournit pas d'identité de fichier fiable, notamment pour les titres importés avant l'enregistrement de cette identité ou certains fournisseurs de fichiers. Le nouveau chemin peut être indexé comme un nouveau titre et l'ancienne référence signalée indisponible. Aucun rapprochement global par empreinte n'est effectué.
 - La progression « détectés » est cumulative pendant l'énumération ; elle ne prétend pas connaître à l'avance le total d'un dossier.
 - L'import en arrière-plan est soumis aux limites d'iOS. Une session dont le bookmark est perdu doit être abandonnée avant de sélectionner à nouveau le dossier ; les titres déjà validés restent présents.
+- Si un fournisseur de fichiers refuse d'enregistrer son bookmark, l'import reste possible mais la reprise de cette session après fermeture n'est pas garantie ; le journal local conserve l'erreur.
 - Le scan conserve volontairement les tags manuels. La commande distincte « Relire les tags de la collection » demande confirmation avant de les remplacer.
 
 ## Vérification sur iPhone
