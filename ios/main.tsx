@@ -223,6 +223,12 @@ function Wave() {
   const [loopStart, setLoopStart] = useState<{ trackId: string; seconds: number }>();
   const searchInput = useRef<HTMLInputElement>(null);
   const playerPanel = useRef<HTMLElement>(null);
+  const playbackOrigin = useRef<{ page: HTMLElement | null; pageTop: number; windowTop: number } | null>(null);
+  const rememberPlaybackOrigin = () => {
+    if (expanded || playbackOrigin.current) return;
+    const page = document.querySelector<HTMLElement>('.offline-search-page[aria-label="Recherche"]');
+    playbackOrigin.current = { page, pageTop: page?.scrollTop ?? 0, windowTop: window.scrollY };
+  };
   const closingAnimation = useRef<Animation | null>(null);
   const gestureReturn = useRef<Animation | null>(null);
   const trackDirection = useRef<'left' | 'right'>('left');
@@ -388,7 +394,13 @@ function Wave() {
   useEffect(() => {
     window.waveState = (next) => {
       setState(previous => mergeWaveState(previous, next));
-      if (next.openPlayer) setExpanded(true);
+      if (next.openPlayer) {
+        if (!playbackOrigin.current) {
+          const page = document.querySelector<HTMLElement>('.offline-search-page[aria-label="Recherche"]');
+          playbackOrigin.current = { page, pageTop: page?.scrollTop ?? 0, windowTop: window.scrollY };
+        }
+        setExpanded(true);
+      }
       setPosition(next.position);
     };
     window.waveProgress = setPosition;
@@ -446,6 +458,10 @@ function Wave() {
   }, []);
 
   const playTrack = useCallback((track: Track, queue: string[]) => {
+    if (!playbackOrigin.current) {
+      const page = document.querySelector<HTMLElement>('.offline-search-page[aria-label="Recherche"]');
+      playbackOrigin.current = { page, pageTop: page?.scrollTop ?? 0, windowTop: window.scrollY };
+    }
     const request = ++playSequence.current;
     tapMeasurement.current = { id: track.id, request, time: performance.now() };
     setTimings({ title: track.title });
@@ -481,11 +497,11 @@ function Wave() {
       else if (queueOpen) setQueueOpen(false);
       else if (equalizerOpen) setEqualizerOpen(false);
       else if (settingsOpen) goBackSettings();
+      else if (expanded) dismissPlayer();
       else if (searchOpen) setSearchOpen(false);
       else if (foldersOpen) setFoldersOpen(false);
       else if (collectionPage) setCollectionPage(null);
       else if (playlistSelection) setPlaylistSelection(undefined);
-      else if (expanded) dismissPlayer();
       else if (folder?.length) setFolder(folder.slice(0, -1));
       else if (folder || collection || trackCategory) openCategory();
     };
@@ -519,7 +535,10 @@ function Wave() {
   const repeatLabels: Record<string, string> = { off: 'Répéter', all: 'Répéter la file', one: 'Répéter le titre', stop: 'Arrêt après ce titre' };
   const transport = (full: boolean) => <div className={full ? 'offline-transport' : 'offline-mini-transport'}
     onClick={event => {
-      if (!full && current && event.target === event.currentTarget) setExpanded(true);
+      if (!full && current && event.target === event.currentTarget) {
+        rememberPlaybackOrigin();
+        setExpanded(true);
+      }
     }}>
     <button aria-label="Précédent" disabled={!current} onClick={() => changeTrack('previous')}><SkipBack fill="currentColor" /></button>
     {full && <button className="offline-skip" aria-label="Reculer de 10 secondes" onClick={() => send('skip', { seconds: -10 })}>−10 s</button>}
@@ -529,7 +548,7 @@ function Wave() {
     {full && <button className="offline-skip" aria-label="Avancer de 10 secondes" onClick={() => send('skip', { seconds: 10 })}>+10 s</button>}
     <button aria-label="Suivant" disabled={!current || !state.canAdvance} onClick={() => changeTrack('next')}><SkipForward fill="currentColor" /></button>
   </div>;
-  const dismissPlayer = () => {
+  const dismissPlayer = (restoreOrigin = true) => {
     if (closingAnimation.current) return;
     send('playerTransition');
     const panel = playerPanel.current;
@@ -539,6 +558,12 @@ function Wave() {
     const close = () => {
       setExpanded(false);
       setInfoOpen(false);
+      const origin = playbackOrigin.current;
+      playbackOrigin.current = null;
+      if (restoreOrigin && origin) {
+        window.scrollTo({ top: origin.windowTop, behavior: 'instant' });
+        if (origin.page?.isConnected) origin.page.scrollTop = origin.pageTop;
+      }
     };
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       close();
@@ -682,6 +707,7 @@ function Wave() {
   const playTracks = (tracks: Track[], random: boolean, preserveOrder = random) => {
     const queue = (random ? shuffled(tracks) : tracks).map(track => track.id);
     if (queue[0]) {
+      rememberPlaybackOrigin();
       send('play', { id: queue[0], queue, preserveOrder });
       setExpanded(true);
     }
@@ -706,7 +732,7 @@ function Wave() {
     setView('tracks');
     setQuery('');
     setHistoryOpen(false);
-    if (expanded) dismissPlayer();
+    if (expanded) dismissPlayer(false);
   };
   const playFolder = (random: boolean) => playTracks(
     [...folders.subtree].sort((a, b) => a.relPath.localeCompare(b.relPath, 'fr', { numeric: true })),
@@ -1137,7 +1163,10 @@ function Wave() {
       )}
         <footer ref={playerPanel} className={current && expanded ? 'offline-player offline-player-expanded' : 'offline-player'}
           onClick={event => {
-            if (current && !expanded && event.target === event.currentTarget) setExpanded(true);
+            if (current && !expanded && event.target === event.currentTarget) {
+              rememberPlaybackOrigin();
+              setExpanded(true);
+            }
           }}>
           {current ? <>
           {expanded && state.preferences.coverBackdrop && <div className="offline-player-backdrop" aria-hidden="true">
@@ -1163,7 +1192,7 @@ function Wave() {
             })}
           </div>}
           {!expanded && <button type="button" className="offline-current offline-mini-progress" aria-label="Ouvrir le lecteur"
-            onClick={() => setExpanded(true)}>
+            onClick={() => { rememberPlaybackOrigin(); setExpanded(true); }}>
             <span className="offline-mini-cover" aria-hidden="true">
               {current.coverUrl ? <img src={current.coverUrl} alt="" draggable={false} /> : <AudioLines size={21} />}
             </span>
