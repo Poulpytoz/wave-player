@@ -67,7 +67,7 @@ declare global {
   }
 }
 
-type ImportProgress = { detected: number; processed: number; imported: number; skipped: number; failed: number; elapsedSeconds: number; stage: string };
+type ImportProgress = { detected: number; processed: number; imported: number; skipped: number; failed: number; updated: number; elapsedSeconds: number; stage: string };
 
 const views = ['tracks', 'artists', 'albums', 'playlists'] as const;
 const collectionCards = [
@@ -896,6 +896,8 @@ function Wave() {
           <button disabled={state.importing || state.recoverableImport} onClick={() => send('importFolder')}>
             <Folder size={17} /> Importer un dossier
           </button>
+          <button type="button" disabled={state.importing || state.recoverableImport || !state.importedFolderNames?.length}
+            onClick={() => send('scanFolders')}>Actualiser les dossiers enregistrés</button>
           {state.importing && !state.restoringBackup && <button type="button" onClick={() => send('cancelImport')}>
             Annuler l'import
           </button>}
@@ -907,8 +909,9 @@ function Wave() {
             {state.rescanning ? 'Lecture des tags…' : 'Relire les tags de la collection'}
           </button>
         </div>
-        {state.importing && importProgress && <p role="status">{importProgress.stage} · {importProgress.processed} traités, {importProgress.detected} détectés, {importProgress.imported} indexés, {importProgress.skipped} ignorés, {importProgress.failed} en erreur · {importProgress.elapsedSeconds} s</p>}
-        <small>Wave Player indexe les morceaux depuis Fichiers et les lit à leur emplacement d’origine. Sélectionne à nouveau un dossier pour actualiser son index.</small></>}
+        {state.tracks.some(track => track.unavailable) && <p role="status">{state.tracks.filter(track => track.unavailable).length} fichier(s) indisponible(s) lors du dernier scan. Les favoris et statistiques sont conservés.</p>}
+        {state.importing && importProgress && <p role="status">{importProgress.stage} · {importProgress.processed} traités, {importProgress.detected} détectés, {importProgress.imported} indexés, {importProgress.updated} actualisés, {importProgress.skipped} ignorés, {importProgress.failed} en erreur · {importProgress.elapsedSeconds} s</p>}
+        <small>Wave Player lit les fichiers à leur emplacement d’origine. Utilise « Actualiser les dossiers enregistrés » pour ajouter les nouveaux titres et vérifier ceux déjà indexés.</small></>}
         {settingsSection === 'waveform' && <>
           <div className="offline-settings-actions"><button disabled={!state.tracks.length || Boolean(state.waveformBatch && state.waveformBatch.completed < state.waveformBatch.total)}
             onClick={() => send('generateMissingWaveforms')}>Générer les waveforms manquantes</button></div>

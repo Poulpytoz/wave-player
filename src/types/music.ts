@@ -13,6 +13,7 @@ export interface Track {
   libraryFolderId: string;
   libraryFolderName: string;
   size: number;
+  unavailable?: boolean;
   mime: string;
   hasCover: boolean;
   hasPeaks: boolean;

@@ -12,10 +12,10 @@ struct LocalTrack: Codable, Equatable {
     var album: String
     var albumArtist: String
     var genre: [String]
-    let duration: Double
+    var duration: Double
     let relPath: String
     let filename: String
-    let size: Int
+    var size: Int
     let addedAt: String
     var coverUrl: String?
     let libraryFolderId: String
@@ -26,6 +26,7 @@ struct LocalTrack: Codable, Equatable {
     var referencedAudio: Bool? = nil
     var importSessionId: String? = nil
     var sourceModifiedAt: Date? = nil
+    var unavailable: Bool? = nil
 }
 
 private struct AudioReference: Codable {
@@ -140,6 +141,7 @@ struct ImportedFolder: Codable {
 struct ImportSession: Codable {
     let id: String
     let sources: [ImportSessionSource]
+    var incremental: Bool? = nil
 
     func resolve(waveMP3: URL) -> [URL]? {
         var urls: [URL] = []
@@ -205,6 +207,7 @@ struct ImportProgress: Encodable {
     var imported = 0
     var skipped = 0
     var failed = 0
+    var updated = 0
     var elapsedSeconds = 0
     var stage = "Recherche des fichiers"
 }
@@ -305,7 +308,7 @@ struct LocalLibrary {
         return try JSONDecoder().decode(ImportSession.self, from: Data(contentsOf: importSessionURL))
     }
 
-    func beginImportSession(_ urls: [URL]) throws -> ImportSession {
+    func beginImportSession(_ urls: [URL], incremental: Bool = false) throws -> ImportSession {
         let sources = try urls.map { url -> ImportSessionSource in
             if url.standardizedFileURL == waveMP3.standardizedFileURL {
                 return ImportSessionSource(bookmark: nil, isWaveMP3: true)
@@ -315,7 +318,7 @@ struct LocalLibrary {
             return try ImportSessionSource(bookmark: url.bookmarkData(options: [.minimalBookmark],
                 includingResourceValuesForKeys: nil, relativeTo: nil), isWaveMP3: false)
         }
-        let session = ImportSession(id: UUID().uuidString, sources: sources)
+        let session = ImportSession(id: UUID().uuidString, sources: sources, incremental: incremental)
         try JSONEncoder().encode(session).write(to: importSessionURL,
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return session
@@ -388,6 +391,10 @@ struct LocalLibrary {
         try? FileManager.default.removeItem(at: media.appendingPathComponent(track.id))
     }
 
+    func invalidateWaveform(_ id: String) {
+        try? FileManager.default.removeItem(at: trackDirectory(id).appendingPathComponent("waveform-v2.json"))
+    }
+
     func cleanUnindexedMedia(_ index: LocalIndex) {
         let known = Set(index.tracks.map(\.id))
         let directories = (try? FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil)) ?? []
@@ -398,18 +405,26 @@ struct LocalLibrary {
     }
 
     func importDocuments(_ urls: [URL], existing: [LocalTrack], existingFolders: [ImportedFolder],
-                         filter: BackupImportFilter?, session: ImportSession?, cancellation: ImportCancellation,
+                         filter: BackupImportFilter?, session: ImportSession?, incremental: Bool,
+                         cancellation: ImportCancellation,
                          progress: (ImportProgress) -> Void,
                          checkpoint: ([LocalTrack], [ImportedFolder]) -> Void)
-        -> (tracks: [LocalTrack], failures: [String], folders: [ImportedFolder]) {
+        -> (tracks: [LocalTrack], updated: [LocalTrack], missing: Set<String>,
+            failures: [String], folders: [ImportedFolder]) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
                                          .fileSizeKey, .contentModificationDateKey]
         let completed = Set(existing.filter { session != nil && $0.importSessionId == session?.id }
             .map { ImportEntryKey(path: $0.relPath, size: $0.size, modifiedAt: $0.sourceModifiedAt) })
+        let byPath = Dictionary(grouping: existing, by: \.relPath)
         var tracks: [LocalTrack] = []
+        var updates: [LocalTrack] = []
+        var seen = Set<String>()
+        var scannedFolders = Set<String>()
+        var inaccessibleFolders = Set<String>()
         var failures: [String] = []
         var checkpointed = 0
+        var lastReported = 0
         var status = ImportProgress()
         let started = Date()
         var folders: [ImportedFolder] = []
@@ -449,7 +464,7 @@ struct LocalLibrary {
         }
         for source in urls {
             if cancellation.isCancelled { break }
-            status.stage = "Indexation"
+            status.stage = incremental ? "Scan incrémental" : "Indexation"
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             do {
@@ -467,6 +482,7 @@ struct LocalLibrary {
                     knownFolders[source.path] = folder
                     folders.append(folder)
                     let startCount = tracks.count + failures.count + checkpointed
+                    let startFailures = failures.count
                     let enumerator = manager.enumerator(at: source, includingPropertiesForKeys: Array(keys),
                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) { url, error in
                         failures.append(url.lastPathComponent + " (" + error.localizedDescription + ")")
@@ -476,6 +492,14 @@ struct LocalLibrary {
                     guard let enumerator else { throw CocoaError(.fileReadNoPermission) }
                     for case let file as URL in enumerator {
                         if cancellation.isCancelled { break }
+                        defer {
+                            if status.processed - lastReported >= 25 {
+                                status.imported = checkpointed + tracks.count
+                                status.elapsedSeconds = Int(Date().timeIntervalSince(started))
+                                progress(status)
+                                lastReported = status.processed
+                            }
+                        }
                         do {
                             let attributes = try file.resourceValues(forKeys: keys)
                             if attributes.isSymbolicLink == true { enumerator.skipDescendants(); continue }
@@ -489,6 +513,34 @@ struct LocalLibrary {
                             }
                             let relative = file.pathComponents.dropFirst(source.pathComponents.count)
                             let path = ([name] + Array(relative)).joined(separator: "/")
+                            if incremental, let matches = byPath[path]?.filter({ $0.libraryFolderId == "folder:" + name }),
+                               !matches.isEmpty {
+                                seen.formUnion(matches.map(\.id))
+                                if matches.count == 1 {
+                                    let old = matches[0]
+                                    if old.size != (attributes.fileSize ?? 0) ||
+                                       (old.sourceModifiedAt != nil && old.sourceModifiedAt != attributes.contentModificationDate) {
+                                        let player = try autoreleasepool { try AVAudioPlayer(contentsOf: file) }
+                                        guard player.duration.isFinite, player.duration > 0 else { throw ImportError.unsupported }
+                                        var changed = old
+                                        changed.size = attributes.fileSize ?? 0
+                                        changed.duration = player.duration
+                                        changed.sourceModifiedAt = attributes.contentModificationDate
+                                        changed.contentDigest = nil
+                                        changed.unavailable = false
+                                        updates.append(changed)
+                                        status.updated += 1
+                                    } else if old.unavailable == true || old.sourceModifiedAt == nil {
+                                        var available = old
+                                        available.unavailable = false
+                                        available.sourceModifiedAt = attributes.contentModificationDate
+                                        updates.append(available)
+                                    }
+                                }
+                                status.processed += 1
+                                status.skipped += 1
+                                continue
+                            }
                             if completed.contains(ImportEntryKey(path: path, size: attributes.fileSize ?? 0,
                                                                   modifiedAt: attributes.contentModificationDate)) {
                                 status.processed += 1
@@ -512,6 +564,7 @@ struct LocalLibrary {
                             progress(status)
                         }
                     }
+                    if failures.count == startFailures && !cancellation.isCancelled { scannedFolders.insert(name) }
                     if filter == nil && tracks.count + failures.count + checkpointed == startCount {
                         failures.append(name + " (aucun fichier audio compatible)")
                     }
@@ -527,6 +580,9 @@ struct LocalLibrary {
                 }
             } catch {
                 failures.append(Self.importFailure(source, error))
+                if incremental, let folder = knownFolders[source.path] {
+                    inaccessibleFolders.insert(folder.name)
+                }
                 status.failed += 1
                 status.processed += 1
             }
@@ -542,7 +598,11 @@ struct LocalLibrary {
         status.stage = cancellation.isCancelled ? "Import annulé" : "Import terminé"
         status.elapsedSeconds = Int(Date().timeIntervalSince(started))
         progress(status)
-        return (tracks, failures, folders)
+        let missing = incremental ? Set(existing.filter {
+            (scannedFolders.contains($0.libraryFolderName) || inaccessibleFolders.contains($0.libraryFolderName)) &&
+            $0.libraryFolderId == "folder:" + $0.libraryFolderName && !seen.contains($0.id)
+        }.map(\.id)) : []
+        return (tracks, updates, missing, failures, folders)
     }
 
     private static func importFailure(_ file: URL, _ error: Error) -> String {

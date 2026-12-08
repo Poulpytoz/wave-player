@@ -206,6 +206,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             prepareUpcomingWaveform()
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
+        case "scanFolders": scanRegisteredFolders()
         case "resumeImport":
             guard !importing, !restoringBackup, let session = pendingImportSession else { return }
             guard let urls = session.resolve(waveMP3: player.library.waveMP3) else {
@@ -811,12 +812,31 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         runImport(batch) { [weak self] in self?.importAudio([]) }
     }
 
+    private func scanRegisteredFolders() {
+        guard !importing, !restoringBackup, pendingImportSession == nil else { return }
+        let folders = player.state.importedFolders ?? []
+        let missing = Set(folders.filter { folder in
+            folder.isWaveMP3 != true && folder.resolve() == nil
+        }.map(\.name))
+        player.markFoldersUnavailable(missing)
+        let urls = folders.compactMap { folder -> URL? in
+            folder.isWaveMP3 == true ? player.library.waveMP3 : folder.resolve()
+        }
+        if !missing.isEmpty {
+            backupStatus = "\(missing.count) dossier(s) indisponible(s) : leurs titres restent dans la bibliothèque."
+            sendState()
+        }
+        guard !urls.isEmpty else { return }
+        runImport(urls, incremental: true) { [weak self] in self?.importAudio([]) }
+    }
+
     private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil,
-                           session resumedSession: ImportSession? = nil, completion: @escaping () -> Void) {
+                           session resumedSession: ImportSession? = nil, incremental: Bool = false,
+                           completion: @escaping () -> Void) {
         var session = resumedSession
         if filter == nil && session == nil {
             do {
-                session = try player.library.beginImportSession(batch)
+                session = try player.library.beginImportSession(batch, incremental: incremental)
                 pendingImportSession = session
             } catch {
                 DiagnosticLog.shared.record("import.session.save.failed", error: error)
@@ -835,11 +855,13 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let existing = player.state.tracks
         let existingFolders = player.state.importedFolders ?? []
         let currentSession = session
+        let scanning = incremental || currentSession?.incremental == true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var saved = 0
             var saveFailures: [String] = []
             let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders,
-                filter: filter, session: currentSession, cancellation: cancellation, progress: { [weak self] status in
+                filter: filter, session: currentSession, incremental: scanning,
+                cancellation: cancellation, progress: { [weak self] status in
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.activeImport === cancellation,
                               let data = try? JSONEncoder().encode(status),
@@ -866,7 +888,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 self.activeImport = nil
                 self.importing = false
                 let committed = self.player.addImports(result.tracks, failures: failures,
-                    folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled)
+                    folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled,
+                    updated: result.updated, missing: result.missing)
                 if let currentSession, committed, !cancellation.isCancelled, failures.isEmpty {
                     do {
                         try library.discardImportSession()

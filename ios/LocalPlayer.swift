@@ -117,9 +117,23 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     @discardableResult
     func addImports(_ tracks: [LocalTrack], failures: [String],
-                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false) -> Bool {
+                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false,
+                    updated: [LocalTrack] = [], missing: Set<String> = []) -> Bool {
         let original = state
         state.tracks += tracks
+        let changed = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        var invalidated: [String] = []
+        for index in state.tracks.indices {
+            let old = state.tracks[index]
+            if let next = changed[old.id] {
+                if old.size != next.size || old.sourceModifiedAt != next.sourceModifiedAt && old.sourceModifiedAt != nil {
+                    invalidated.append(old.id)
+                }
+                state.tracks[index] = next
+            } else if missing.contains(old.id) {
+                state.tracks[index].unavailable = true
+            }
+        }
         if !folders.isEmpty {
             var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             for folder in folders { saved[folder.path] = folder }
@@ -133,6 +147,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
             }
+            if !updated.isEmpty || !missing.isEmpty {
+                message += " \(updated.count) fichier(s) actualisé(s), \(missing.count) indisponible(s)."
+            }
+            invalidated.forEach { library.invalidateWaveform($0) }
         } catch {
             state = original
             tracks.forEach { library.discard($0) }
@@ -142,6 +160,21 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         changed?()
         return true
+    }
+
+    func markFoldersUnavailable(_ names: Set<String>) {
+        guard !names.isEmpty else { return }
+        let original = state
+        for index in state.tracks.indices where names.contains(state.tracks[index].libraryFolderName)
+            && state.tracks[index].libraryFolderId == "folder:" + state.tracks[index].libraryFolderName {
+            state.tracks[index].unavailable = true
+        }
+        do { try library.save(state) }
+        catch {
+            state = original
+            DiagnosticLog.shared.record("library.save.failed", error: error)
+        }
+        changed?()
     }
 
     func favorite(_ id: String, on: Bool) {
