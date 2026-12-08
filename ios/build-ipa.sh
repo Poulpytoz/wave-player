@@ -1,4 +1,12 @@
--rf "$stage"' EXIT
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+npx --no-install tsc -p ios/tsconfig.json
+npx --no-install vite build --config vite.ios.config.ts
+
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
 app="$stage/Payload/WavePlayer.app"
 mkdir -p "$app/Web"
 cp ios/Info.plist "$app/Info.plist"
