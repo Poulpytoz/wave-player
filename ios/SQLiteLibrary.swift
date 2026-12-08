@@ -143,11 +143,21 @@ final class SQLiteLibrary {
             metadata.bookmarks = index.bookmarks?.mapValues { _ in [] }
             metadata.searchHistory = index.searchHistory.map { _ in [] }
             try insert("INSERT OR REPLACE INTO state(id,payload) VALUES(1,?)", [try encoder.encode(metadata)])
-            for table in ["playlist_tracks", "favorites", "tracks", "folders", "playlists", "queue", "listening", "daily_listening", "bookmarks", "search_history"] {
+            for table in ["playlist_tracks", "favorites", "folders", "playlists", "queue", "listening", "daily_listening", "bookmarks", "search_history"] {
                 try execute("DELETE FROM \(table)")
             }
+            var storedTracks: [String: Data] = [:]
+            try rows("SELECT id,payload FROM tracks") { row in
+                storedTracks[string(row, 0)] = data(row, 1)
+            }
             for track in index.tracks {
-                try insert("INSERT INTO tracks VALUES(?,?,?,?,?,?,?)", [track.id, track.title, track.artist, track.album, track.libraryFolderId, track.addedAt, try encoder.encode(track)])
+                let payload = try encoder.encode(track)
+                if storedTracks.removeValue(forKey: track.id) != payload {
+                    try insert("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?,?)", [track.id, track.title, track.artist, track.album, track.libraryFolderId, track.addedAt, payload])
+                }
+            }
+            for id in storedTracks.keys {
+                try insert("DELETE FROM tracks WHERE id=?", [id])
             }
             for folder in index.importedFolders ?? [] {
                 try insert("INSERT INTO folders VALUES(?,?)", [folder.path, try encoder.encode(folder)])
