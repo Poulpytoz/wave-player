@@ -847,13 +847,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let previousEqualized = equalizedAudio
         let previousLoop = segmentLoop
         let previousArtwork = artwork
+        let wasPlaying = playing
         segmentLoop = nil
         audio = nil
         equalizedAudio = nil
         artwork = nil
         state.index = index
         state.position = startAt
-        guard resume(commit: false) else {
+        guard resume(commit: false, startPlayback: wasPlaying) else {
             state = previousState
             audio = previousAudio
             equalizedAudio = previousEqualized
@@ -869,14 +870,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         previousEqualized?.stop(at: 0)
         countedCurrentPlay = false
         listenedSeconds = 0
-        startTimer()
+        if wasPlaying { startTimer() } else { stopTimer() }
         persist()
         publish()
         return true
     }
 
     @discardableResult
-    func resume(commit: Bool = true) -> Bool {
+    func resume(commit: Bool = true, startPlayback: Bool = true) -> Bool {
         disconnectedHeadphones.removeAll()
         guard let track = current else { return false }
         do {
@@ -896,7 +897,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                         }
                         equalizedAudio = player
                     }
-                    if let player = equalizedAudio, !player.playing {
+                    if startPlayback, let player = equalizedAudio, !player.playing {
                         player.setVolume(playbackVolume(for: track))
                         let start = player.position > 0 ? player.position : state.position
                         try player.play(from: start >= player.duration ? 0 : start)
@@ -914,7 +915,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 discardAudioPreparation()
                 let player = try prepared ?? library.makeAudioPlayer(track)
                 configureAudio(player)
-                if player.play() {
+                if !startPlayback {
+                    guard player.prepareToPlay() else { throw PlaybackError.cannotPlay }
+                    audio = player
+                } else if player.play() {
                     audio = player
                 } else if prepared != nil {
                     let retry = try library.makeAudioPlayer(track)
@@ -925,14 +929,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                     throw PlaybackError.cannotPlay
                 }
             } else if let audio {
-                if audio.currentTime >= audio.duration { audio.currentTime = 0 }
-                guard audio.play() else { throw PlaybackError.cannotPlay }
+                if startPlayback {
+                    if audio.currentTime >= audio.duration { audio.currentTime = 0 }
+                    guard audio.play() else { throw PlaybackError.cannotPlay }
+                }
             }
             if artwork == nil { artwork = loadArtwork(track) }
             resumeAfterInterruption = false
             message = fallback || (equalizer.enabled && equalizedAudio == nil) ? "Égaliseur indisponible pour ce fichier." : ""
             if commit {
-                startTimer()
+                if startPlayback { startTimer() } else { stopTimer() }
                 persist()
                 publish()
             }
