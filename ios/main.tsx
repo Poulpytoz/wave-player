@@ -229,6 +229,9 @@ function Wave() {
   const searchInput = useRef<HTMLInputElement>(null);
   const playerPanel = useRef<HTMLElement>(null);
   const playbackOrigin = useRef<{ page: HTMLElement | null; pageTop: number; windowTop: number } | null>(null);
+  const [revealToken, setRevealToken] = useState(0);
+  const [libraryResetToken, setLibraryResetToken] = useState(0);
+  const revealFallbackId = useRef<string | null>(null);
   const rememberPlaybackOrigin = () => {
     if (expanded || playbackOrigin.current) return;
     const page = document.querySelector<HTMLElement>('.offline-search-page[aria-label="Recherche"]');
@@ -307,7 +310,7 @@ function Wave() {
   const searching = query.trim().length > 0;
   const searchTerms = useMemo(() => searchText(query).trim().split(/\s+/).filter(Boolean), [query]);
   const matchesSearch = useCallback((track: Track) => matchTrack(track, searchTerms, searchScope), [searchScope, searchTerms]);
-  const includedCurrentId = folder !== null && state?.preferences.hideShortTracks ? currentId : undefined;
+  const includedCurrentId = state?.preferences.hideShortTracks ? currentId : undefined;
   const visibleLibrary = useMemo(() => (state?.tracks ?? []).filter(track =>
     (!state?.preferences.hideShortTracks || track.duration >= 30 || track.id === includedCurrentId) &&
     (!trackCategory || (trackCategory.field === 'album' ? albumKey(track) === trackCategory.value
@@ -369,6 +372,25 @@ function Wave() {
     (!state?.preferences.hideShortTracks || track.duration >= 30) && matchesSearch(track)) : [],
   [searchOpen, searching, state?.tracks, state?.preferences.hideShortTracks, matchesSearch]);
   const searchGroups = useMemo(() => groupTracks(searchLibrary), [searchLibrary]);
+  const revealInAllTracks = useCallback((trackId: string) => {
+    if (revealFallbackId.current === trackId || !tracksById.has(trackId)) return;
+    revealFallbackId.current = trackId;
+    setSearchOpen(false);
+    setFoldersOpen(false);
+    setCollectionPage(null);
+    setFolder(null);
+    setCollection(null);
+    setTrackCategory(undefined);
+    setView('tracks');
+    setLibraryResetToken(token => token + 1);
+    setRevealToken(token => token + 1);
+  }, [tracksById]);
+  useLayoutEffect(() => {
+    if (!revealToken || expanded || !currentId) return;
+    if ((searchOpen && !searching) || (!searchOpen && folder && folders.tracks.length === 0)) {
+      revealInAllTracks(currentId);
+    }
+  }, [revealToken, expanded, currentId, searchOpen, searching, folder, folders.tracks.length, revealInAllTracks]);
   const searchCategories = useMemo(() => {
     if (!searching || !['artist', 'albumArtist', 'album'].includes(searchScope)) return [];
     const field = searchScope as 'artist' | 'albumArtist' | 'album';
@@ -582,11 +604,10 @@ function Wave() {
     const close = () => {
       setExpanded(false);
       setInfoOpen(false);
-      const origin = playbackOrigin.current;
       playbackOrigin.current = null;
-      if (restoreOrigin && origin) {
-        window.scrollTo({ top: origin.windowTop, behavior: 'instant' });
-        if (origin.page?.isConnected) origin.page.scrollTop = origin.pageTop;
+      if (restoreOrigin && currentId) {
+        revealFallbackId.current = null;
+        setRevealToken(token => token + 1);
       }
     };
     if (!panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1059,6 +1080,7 @@ function Wave() {
       {searching && <Library tracks={searchLibrary} {...searchGroups} playlists={[]} favorites={state.favorites}
         showSearch={false} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         views={emptyViews} favoriteOnly active="tracks" query="" currentTrackId={currentId ?? null}
+        revealToken={searchOpen ? revealToken : 0} onRevealMissing={revealInAllTracks}
         onActive={setView} onQuery={setQuery} onPlay={(track, queue) => {
           saveSearch(query); playTrack(track, queue);
         }} onFavorite={favoriteTrack} onPlayNext={queueNext} onAddToQueue={queueTrack} />}
@@ -1125,7 +1147,7 @@ function Wave() {
       </section>}
       {homeList && <div className="offline-library-heading"><strong>Tous les morceaux</strong>
         <small>{visibleLibrary.length} {visibleLibrary.length === 1 ? 'titre' : 'titres'}</small></div>}
-      {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList])}
+      {(!folder || folders.tracks.length > 0) && <Library key={JSON.stringify([collection, folder, homeList, libraryResetToken])}
         {...groups} tracks={collection ? collections[collection] : folders.tracks} playlists={state.playlists} favorites={state.favorites}
         showSearch={false} matchesSearch={matchesSearch} smartPlaylists={emptySmartPlaylists} listeningStats={state.listening} coverSource={coverSource}
         showFilters={!homeList && (!folder || folderOptionsOpen)} showFolderFilter={!folder}
@@ -1133,6 +1155,7 @@ function Wave() {
         views={homeList || folder || collection ? emptyViews : views} preservePlaylistOrder preserveTrackOrder={collection !== null} allowReverseOrder={!homeList}
         active={collection === 'favorites' || collection === 'most-played' ? collection : folder || collection ? 'tracks' : view}
         query="" favoriteOnly currentTrackId={currentId ?? null} onActive={setView} onQuery={setQuery}
+        revealToken={searchOpen ? 0 : revealToken} onRevealMissing={revealInAllTracks}
         onPlay={playTrack} onFavorite={favoriteTrack} onPlayNext={queueNext}
         onAddSelection={homeList ? undefined : queueSelection} onPlaylistSelection={setPlaylistSelection}
         onDeleteSelection={deleteSelection} onAddToQueue={queueTrack} />}

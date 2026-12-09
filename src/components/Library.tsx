@@ -49,6 +49,7 @@ interface Props {
   matchesSearch?: (track: Track, query: string) => boolean;
   preservePlaylistOrder?: boolean;
   revealToken?: number;
+  onRevealMissing?: (trackId: string) => void;
 }
 
 const webViews = ['tracks', 'favorites', 'most-played', 'artists', 'albums', 'playlists', 'smart'] as const;
@@ -95,7 +96,8 @@ export const Library = memo(function Library({
   matchesSearch,
   views = webViews,
   preservePlaylistOrder = false,
-  revealToken = 0
+  revealToken = 0,
+  onRevealMissing
 }: Props) {
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
@@ -227,13 +229,25 @@ export const Library = memo(function Library({
   }, [virtual, visibleTracks.length, active, openCollection]);
 
   useLayoutEffect(() => {
-    if (!virtual || !revealToken || !currentTrackId) return;
+    if (!revealToken || !currentTrackId) return;
     const index = visibleTracks.findIndex(track => track.id === currentTrackId);
     const list = trackListRef.current;
-    if (index < 0 || !list) return;
-    const top = window.scrollY + list.getBoundingClientRect().top + index * TRACK_ROW_HEIGHT;
-    window.scrollTo({ top: Math.max(0, top - window.innerHeight / 2), behavior: 'instant' });
-  }, [revealToken, currentTrackId, virtual, visibleTracks]);
+    if (index < 0 || !list) {
+      onRevealMissing?.(currentTrackId);
+      return;
+    }
+    const container = list.closest<HTMLElement>('.offline-search-page');
+    const viewportTop = container?.getBoundingClientRect().top ?? 0;
+    const viewportHeight = container?.clientHeight ?? window.innerHeight;
+    const listTop = list.getBoundingClientRect().top;
+    const row = virtual ? null : list.querySelector<HTMLElement>('.track-row.current');
+    const rowTop = row ? row.getBoundingClientRect().top - listTop : index * TRACK_ROW_HEIGHT;
+    const rowHeight = row?.getBoundingClientRect().height ?? TRACK_ROW_HEIGHT;
+    const scrollTop = container?.scrollTop ?? window.scrollY;
+    const top = scrollTop + listTop - viewportTop + rowTop - (viewportHeight - rowHeight) / 2;
+    if (container) container.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    else window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  }, [revealToken, currentTrackId, virtual, visibleTracks, onRevealMissing]);
 
   const collectionAlbums = useMemo(() => {
     if (!openCollection?.albumIds?.length) return [];
