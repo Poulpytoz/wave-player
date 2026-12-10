@@ -2,7 +2,7 @@ name: Wave Player iOS IPA
 
 on:
   push:
-    branches: [main, refactor/ios-only]
+    branches: [main, refactor/ios-only, phase9/unified-audio]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'ios/**'
