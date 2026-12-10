@@ -892,6 +892,27 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 let committed = self.player.addImports(result.tracks, failures: failures,
                     folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled,
                     updated: result.updated, moved: result.moved, missing: result.missing)
+                if committed {
+                    let oldById = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+                    let changed = Set((result.updated + result.moved.map(\.track)).compactMap { track -> String? in
+                        guard let old = oldById[track.id],
+                              old.size != track.size || old.sourceModifiedAt != track.sourceModifiedAt else { return nil }
+                        return track.id
+                    })
+                    if !changed.isEmpty {
+                        self.recentWaveforms.removeAll { changed.contains($0.id) }
+                        if let active = self.waveformRequest?.id, changed.contains(active) {
+                            self.waveformQueue.cancelAllOperations()
+                            self.waveformRequest = nil
+                        }
+                        if let current = self.requestedWaveformId, changed.contains(current) {
+                            self.deliveredWaveformId = nil
+                            self.deliverWaveform(WaveformResult(id: current, peaks: nil))
+                            self.deliveredWaveformId = nil
+                            self.scheduleWaveform(current, priority: true)
+                        }
+                    }
+                }
                 if let currentSession, committed, !cancellation.isCancelled, failures.isEmpty {
                     do {
                         try library.discardImportSession()
@@ -993,7 +1014,12 @@ private struct WaveformResult: Encodable {
 
 private final class WaveAssets: NSObject, WKURLSchemeHandler {
     let library: LocalLibrary
-    init(library: LocalLibrary) { self.library = library }
+    private let coverCache = NSCache<NSString, NSData>()
+    init(library: LocalLibrary) {
+        self.library = library
+        coverCache.countLimit = 32
+        coverCache.totalCostLimit = 8 * 1024 * 1024
+    }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, url.host == "local", task.request.httpMethod == "GET" else {
@@ -1012,10 +1038,15 @@ private final class WaveAssets: NSObject, WKURLSchemeHandler {
         } else {
             file = nil
         }
-        guard let file, let data = try? Data(contentsOf: file) else {
+        let isCover = parts.count == 2 && parts[0] == "cover"
+        let key = url.absoluteString as NSString
+        let cached = isCover ? coverCache.object(forKey: key).map { $0 as Data } : nil
+        guard let file, let data = cached
+            ?? (try? Data(contentsOf: file)) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
+        if isCover { coverCache.setObject(data as NSData, forKey: key, cost: data.count) }
         let types = ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
                      "css": "text/css; charset=utf-8", "jpg": "image/jpeg"]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
