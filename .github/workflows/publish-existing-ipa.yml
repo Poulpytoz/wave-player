@@ -29,8 +29,8 @@ jobs:
           result="$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq '.conclusion + " " + .head_sha')"
           test "$result" = "success $SOURCE_SHA"
           # The sole permitted change since the built revision is this publishing workflow.
-          files="$(gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" --jq '[.files[].filename]')"
-          test "$files" = '[".github/workflows/publish-existing-ipa.yml"]'
+          verified="$(gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" --jq '(.files | length == 1) and (.files[0].filename == ".github/workflows/publish-existing-ipa.yml")')"
+          test "$verified" = true
           if gh release view wave-ios-82-2 >/dev/null 2>&1; then
             echo "Release wave-ios-82-2 already exists."
             exit 1
