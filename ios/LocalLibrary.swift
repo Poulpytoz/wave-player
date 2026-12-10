@@ -251,6 +251,13 @@ struct LocalLibrary {
     let waveMP3: URL
     private static let waveMP3BackupKey = "wave.waveMP3.excludedFromBackup"
 
+    private struct WaveformCache: Codable {
+        let fileSize: Int
+        let modifiedAt: Date
+        let peaks: [Float]
+    }
+
+
     init() throws {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: true)
@@ -485,6 +492,7 @@ struct LocalLibrary {
 
     func invalidateWaveform(_ id: String) {
         try? FileManager.default.removeItem(at: trackDirectory(id).appendingPathComponent("waveform-v2.json"))
+        try? FileManager.default.removeItem(at: trackDirectory(id).appendingPathComponent("waveform-v3.json"))
     }
 
     func replaceReference(for move: RelocatedTrack) throws -> Data {
@@ -771,58 +779,53 @@ struct LocalLibrary {
 
     func waveform(for track: LocalTrack, isCancelled: () -> Bool) throws -> [Float] {
         let barCount = 240
-        let cache = trackDirectory(track.id).appendingPathComponent("waveform-v2.json")
-        if let data = try? Data(contentsOf: cache), let peaks = try? JSONDecoder().decode([Float].self, from: data),
-           peaks.count == barCount { return peaks }
+        let cache = trackDirectory(track.id).appendingPathComponent("waveform-v3.json")
         let source = try audioSource(track)
         defer { withExtendedLifetime(source) {} }
+        let attributes = try source.url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        guard let fileSize = attributes.fileSize, let modifiedAt = attributes.contentModificationDate else {
+            throw ImportError.unsupported
+        }
+        if let data = try? Data(contentsOf: cache),
+           let cached = try? JSONDecoder().decode(WaveformCache.self, from: data),
+           cached.fileSize == fileSize, cached.modifiedAt == modifiedAt,
+           cached.peaks.count == barCount, cached.peaks.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) {
+            return cached.peaks
+        }
+        // A v2 cache has no source identity; regenerate it once rather than display stale data.
         let file = try AVAudioFile(forReading: source.url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let length = file.length
         guard length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16384) else {
             throw ImportError.unsupported
         }
-        let windowSize = max(1, Int((file.processingFormat.sampleRate * 0.05).rounded()))
-        var windows: [Double] = []
-        var energy = 0.0
-        var frames = 0
+        var energy = [Double](repeating: 0, count: barCount)
+        var counts = [Int](repeating: 0, count: barCount)
         var offset: AVAudioFramePosition = 0
         while offset < length {
             if isCancelled() { throw CancellationError() }
             try file.read(into: buffer, frameCount: AVAudioFrameCount(min(length - offset, 16384)))
-            guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { break }
+            guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { throw ImportError.unsupported }
+            let channels = Int(buffer.format.channelCount)
+            guard channels > 0 else { throw ImportError.unsupported }
             for frame in 0..<Int(buffer.frameLength) {
-                var mono = 0.0
-                for channel in 0..<Int(buffer.format.channelCount) {
+                let bar = min(barCount - 1, Int(Double(offset + Int64(frame)) * Double(barCount) / Double(length)))
+                var frameEnergy = 0.0
+                for channel in 0..<channels {
                     let sample = samples[channel][frame]
-                    if sample.isFinite { mono += Double(sample) }
+                    if sample.isFinite { frameEnergy += Double(sample) * Double(sample) }
                 }
-                mono /= Double(buffer.format.channelCount)
-                energy += mono * mono
-                frames += 1
-                if frames == windowSize {
-                    windows.append(energy / Double(frames))
-                    energy = 0
-                    frames = 0
-                }
+                energy[bar] += frameEnergy / Double(channels)
+                counts[bar] += 1
             }
             offset += Int64(buffer.frameLength)
         }
-        guard offset > 0 else { throw ImportError.unsupported }
-        if frames > 0 { windows.append(energy / Double(frames)) }
-        let stride = Double(windows.count) / Double(barCount)
-        var peaks = (0..<barCount).map { index -> Float in
-            let start = Double(index) * stride
-            let end = Double(index + 1) * stride
-            var sum = 0.0
-            for window in Int(start)..<min(windows.count, Int(ceil(end))) {
-                let weight = min(end, Double(window + 1)) - max(start, Double(window))
-                sum += windows[window] * weight
-            }
-            return Float(sqrt(sum / (end - start)))
+        guard offset == length, !isCancelled() else { throw CancellationError() }
+        var peaks = (0..<barCount).map { index in
+            counts[index] > 0 ? Float(sqrt(energy[index] / Double(counts[index]))) : 0
         }
         if let maxPeak = peaks.max(), maxPeak > 0 { peaks = peaks.map { $0 / maxPeak } }
-        if let data = try? JSONEncoder().encode(peaks) { try? data.write(to: cache, options: .atomic) }
-        try? FileManager.default.removeItem(at: cache.deletingLastPathComponent().appendingPathComponent("waveform-v1.json"))
+        let result = WaveformCache(fileSize: fileSize, modifiedAt: modifiedAt, peaks: peaks)
+        try JSONEncoder().encode(result).write(to: cache, options: .atomic)
         return peaks
     }
 
