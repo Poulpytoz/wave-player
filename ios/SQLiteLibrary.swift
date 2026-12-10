@@ -55,15 +55,27 @@ final class SQLiteLibrary {
         guard try scalar("SELECT version FROM schema_version") == "1" else { throw Failure.invalidMigration }
         try execute("CREATE TABLE IF NOT EXISTS migration (id INTEGER PRIMARY KEY CHECK(id=1), complete INTEGER NOT NULL CHECK(complete=1))")
         try execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL)")
-        try execute("CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, folder_id TEXT NOT NULL, added_at TEXT NOT NULL, payload BLOB NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS tracks (id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, folder_id TEXT NOT NULL, added_at TEXT NOT NULL, payload BLOB NOT NULL, ordinal INTEGER NOT NULL DEFAULT 0)")
+        if !(try columnExists("tracks", "ordinal")) {
+            try execute("ALTER TABLE tracks ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0")
+            try execute("UPDATE tracks SET ordinal=rowid")
+        }
         try execute("CREATE INDEX IF NOT EXISTS tracks_title ON tracks(title COLLATE NOCASE)")
         try execute("CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist COLLATE NOCASE)")
         try execute("CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album COLLATE NOCASE)")
         try execute("CREATE INDEX IF NOT EXISTS tracks_folder ON tracks(folder_id)")
         try execute("CREATE INDEX IF NOT EXISTS tracks_added ON tracks(added_at)")
-        try execute("CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, payload BLOB NOT NULL, ordinal INTEGER NOT NULL DEFAULT 0)")
+        if !(try columnExists("folders", "ordinal")) {
+            try execute("ALTER TABLE folders ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0")
+            try execute("UPDATE folders SET ordinal=rowid")
+        }
         try execute("CREATE TABLE IF NOT EXISTS favorites (track_id TEXT PRIMARY KEY, added_at TEXT)")
-        try execute("CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, payload BLOB NOT NULL, ordinal INTEGER NOT NULL DEFAULT 0)")
+        if !(try columnExists("playlists", "ordinal")) {
+            try execute("ALTER TABLE playlists ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0")
+            try execute("UPDATE playlists SET ordinal=rowid")
+        }
         try execute("CREATE TABLE IF NOT EXISTS playlist_tracks (playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, track_id TEXT NOT NULL, PRIMARY KEY(playlist_id, ordinal))")
         try execute("CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(track_id)")
         try execute("CREATE TABLE IF NOT EXISTS queue (ordinal INTEGER PRIMARY KEY, track_id TEXT NOT NULL)")
@@ -72,6 +84,14 @@ final class SQLiteLibrary {
         try execute("CREATE TABLE IF NOT EXISTS bookmarks (track_id TEXT NOT NULL, ordinal INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(track_id, ordinal))")
         try execute("CREATE TABLE IF NOT EXISTS search_history (ordinal INTEGER PRIMARY KEY, query TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS imports (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL)")
+    }
+
+    private func columnExists(_ table: String, _ column: String) throws -> Bool {
+        var found = false
+        try rows("PRAGMA table_info(\(table))") { row in
+            if string(row, 1) == column { found = true }
+        }
+        return found
     }
 
     private func statement(_ sql: String) throws -> OpaquePointer {
@@ -158,23 +178,25 @@ final class SQLiteLibrary {
             try rows("SELECT id,payload FROM tracks") { row in
                 storedTracks[string(row, 0)] = data(row, 1)
             }
-            for track in index.tracks {
+            for (ordinal, track) in index.tracks.enumerated() {
                 let payload = try encoder.encode(track)
                 if storedTracks.removeValue(forKey: track.id) != payload {
-                    try insert("INSERT OR REPLACE INTO tracks VALUES(?,?,?,?,?,?,?)", [track.id, track.title, track.artist, track.album, track.libraryFolderId, track.addedAt, payload])
+                    try insert("INSERT INTO tracks(id,title,artist,album,folder_id,added_at,payload,ordinal) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,folder_id=excluded.folder_id,added_at=excluded.added_at,payload=excluded.payload,ordinal=excluded.ordinal", [track.id, track.title, track.artist, track.album, track.libraryFolderId, track.addedAt, payload, ordinal])
+                } else {
+                    try insert("UPDATE tracks SET ordinal=? WHERE id=? AND ordinal<>?", [ordinal, track.id, ordinal])
                 }
             }
             for id in storedTracks.keys {
                 try insert("DELETE FROM tracks WHERE id=?", [id])
             }
-            for folder in index.importedFolders ?? [] {
-                try insert("INSERT INTO folders VALUES(?,?)", [folder.path, try encoder.encode(folder)])
+            for (ordinal, folder) in (index.importedFolders ?? []).enumerated() {
+                try insert("INSERT INTO folders(path,payload,ordinal) VALUES(?,?,?)", [folder.path, try encoder.encode(folder), ordinal])
             }
             for id in index.favorites {
                 try insert("INSERT INTO favorites VALUES(?,?)", [id, index.favoriteDates?[id]])
             }
-            for playlist in index.playlists {
-                try insert("INSERT INTO playlists VALUES(?,?)", [playlist.id, try encoder.encode(playlist)])
+            for (ordinal, playlist) in index.playlists.enumerated() {
+                try insert("INSERT INTO playlists(id,payload,ordinal) VALUES(?,?,?)", [playlist.id, try encoder.encode(playlist), ordinal])
                 for (ordinal, id) in playlist.trackIds.enumerated() {
                     try insert("INSERT INTO playlist_tracks VALUES(?,?,?)", [playlist.id, ordinal, id])
                 }
@@ -242,9 +264,9 @@ final class SQLiteLibrary {
             index = try decoder.decode(LocalIndex.self, from: data(row, 0))
         }
         guard var result = index else { throw Failure.corruptDatabase }
-        try rows("SELECT payload FROM tracks ORDER BY rowid") { result.tracks.append(try decoder.decode(LocalTrack.self, from: data($0, 0))) }
+        try rows("SELECT payload FROM tracks ORDER BY ordinal") { result.tracks.append(try decoder.decode(LocalTrack.self, from: data($0, 0))) }
         var folders: [ImportedFolder] = []
-        try rows("SELECT payload FROM folders ORDER BY rowid") { folders.append(try decoder.decode(ImportedFolder.self, from: data($0, 0))) }
+        try rows("SELECT payload FROM folders ORDER BY ordinal") { folders.append(try decoder.decode(ImportedFolder.self, from: data($0, 0))) }
         if result.importedFolders != nil { result.importedFolders = folders }
         var dates: [String: String] = [:]
         try rows("SELECT track_id,added_at FROM favorites") { row in
@@ -253,7 +275,7 @@ final class SQLiteLibrary {
             if sqlite3_column_type(row, 1) != SQLITE_NULL { dates[id] = string(row, 1) }
         }
         if result.favoriteDates != nil { result.favoriteDates?.merge(dates) { _, stored in stored } }
-        try rows("SELECT payload FROM playlists ORDER BY rowid") { result.playlists.append(try decoder.decode(LocalPlaylist.self, from: data($0, 0))) }
+        try rows("SELECT payload FROM playlists ORDER BY ordinal") { result.playlists.append(try decoder.decode(LocalPlaylist.self, from: data($0, 0))) }
         try rows("SELECT track_id FROM queue ORDER BY ordinal") { result.queue.append(string($0, 0)) }
         var listening: [String: LocalListeningStats] = [:]
         try rows("SELECT track_id,payload FROM listening") { listening[string($0, 0)] = try decoder.decode(LocalListeningStats.self, from: data($0, 1)) }
@@ -276,3 +298,4 @@ final class SQLiteLibrary {
         return result
     }
 }
+
