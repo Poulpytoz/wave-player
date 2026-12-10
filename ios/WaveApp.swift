@@ -627,7 +627,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func sendDiagnostics() {
-        let contents = DiagnosticLog.shared.recent()
+        let storage = player.library.storageDiagnostic(visibleTrackCount: player.state.tracks.count)
+        let contents = storage + "\n\n" + DiagnosticLog.shared.recent()
         guard let data = try? JSONEncoder().encode(contents),
               let json = String(data: data, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.waveDiagnostics?.(\(json))", completionHandler: nil)

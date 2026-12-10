@@ -311,6 +311,31 @@ struct LocalLibrary {
         return (try? SQLiteLibrary(root: root).load()) != nil
     }
 
+    func storageDiagnostic(visibleTrackCount: Int) -> String {
+        let database = root.appendingPathComponent("library.sqlite")
+        let legacy = root.appendingPathComponent("index.json")
+        guard FileManager.default.fileExists(atPath: database.path) else {
+            return FileManager.default.fileExists(atPath: legacy.path)
+                ? "Stockage actif : JSON. Aucune base SQLite présente."
+                : "Stockage : nouvelle bibliothèque vide (aucun index antérieur)."
+        }
+        do {
+            let repository = try SQLiteLibrary(root: root)
+            guard repository.isMigrated else {
+                return FileManager.default.fileExists(atPath: legacy.path)
+                    ? "Stockage actif : JSON. Migration SQLite incomplète."
+                    : "Stockage invalide : migration SQLite incomplète et aucun JSON présent."
+            }
+            let count = try repository.verifiedTrackCount()
+            let comparison = count == visibleTrackCount ? "Correspondance avec l'affichage : oui."
+                : "Attention : \(visibleTrackCount) titres affichés, \(count) en base."
+            return "Stockage actif : SQLite. Intégrité : OK. Titres en base : \(count). \(comparison)"
+        } catch {
+            DiagnosticLog.shared.record("library.sqlite.diagnostic.failed", error: error)
+            return "Stockage SQLite : contrôle échoué. Vérifie le journal ; ne supprime pas l'application."
+        }
+    }
+
     var backupExcluded: Bool {
         (try? root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }

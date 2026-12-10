@@ -125,6 +125,14 @@ final class SQLiteLibrary {
               try scalar("PRAGMA foreign_key_check") == nil else { throw Failure.corruptDatabase }
     }
 
+    func verifiedTrackCount() throws -> Int {
+        try verify()
+        guard isMigrated, let value = try scalar("SELECT count(*) FROM tracks"), let count = Int(value) else {
+            throw Failure.invalidMigration
+        }
+        return count
+    }
+
     func save(_ index: LocalIndex, verifyRoundTrip: Bool = false) throws {
         try execute("BEGIN IMMEDIATE")
         do {

@@ -1026,7 +1026,7 @@ function Wave() {
           <dt>Affichage de la waveform</dt><dd>{timings.waveform === undefined ? '—' : `${timings.waveform} ms`}</dd>
         </dl> : <p>Touche un morceau dans la bibliothèque pour mesurer les délais.</p>)}
         {settingsSection === 'diagnostics' && <div className="offline-settings-actions">
-          <button type="button" onClick={() => send('readDiagnostics')}>Afficher le journal</button>
+          <button type="button" onClick={() => send('readDiagnostics')}>Vérifier SQLite et afficher le journal</button>
           <button type="button" onClick={() => send('exportDiagnostics')}>Exporter le journal</button>
           <button type="button" onClick={() => send('clearDiagnostics')}>Effacer le journal</button>
           <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflow: 'auto' }}>{diagnostics}</pre>
