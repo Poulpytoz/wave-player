@@ -267,13 +267,6 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             sendDiagnostics()
             backupStatus = "Journal de diagnostic effacé."
             sendState()
-        case "excludeWaveBackup":
-            do {
-                try player.library.setBackupExcluded(data["enabled"] as? Bool == true)
-                backupExcluded = player.library.backupExcluded
-                backupStatus = backupExcluded ? "Dossier Wave exclu de la sauvegarde iCloud." : "Dossier Wave inclus dans la sauvegarde iCloud."
-            } catch { backupStatus = "Impossible de modifier l’exclusion de sauvegarde." }
-            sendState()
         case "excludeWaveMP3Backup":
             do {
                 try player.library.setWaveMP3BackupExcluded(data["enabled"] as? Bool == true)
@@ -657,7 +650,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let matches = player.state.tracks.filter { requested.contains($0.id) }.map(\.id)
         guard !matches.isEmpty, presentedViewController == nil else { return }
         let alert = UIAlertController(title: "Supprimer \(matches.count) morceau(x) ?",
-            message: "Les copies locales et leurs signets seront supprimés de Wave Player. Les fichiers sources restent dans Fichiers.",
+            message: "Les morceaux seront retirés de la bibliothèque. Les fichiers audio d’origine restent sur l’iPhone.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
         alert.addAction(UIAlertAction(title: "Supprimer", style: .destructive) { [weak self] _ in
