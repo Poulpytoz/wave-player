@@ -108,6 +108,7 @@ struct LocalPreferences: Codable {
     var gapless: Bool?
     var replayGainMode: String?
     var playbackVolume: Float?
+    var experimentalUnifiedAudio: Bool?
 }
 
 struct PreferencesBackup: Codable {
