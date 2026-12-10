@@ -1,0 +1,55 @@
+name: Publish verified iOS IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-existing-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: '48576538114'
+      SOURCE_SHA: 'f022308b2902f8897c81afcc041477e0ce6feb64'
+    steps:
+      - name: Verify the successful build matches main
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq '.conclusion + " " + .head_sha')"
+          test "$result" = "success $SOURCE_SHA"
+          # The sole permitted change since the built revision is this publishing workflow.
+          verified="$(gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" --jq '(.files | length == 1) and (.files[0].filename == ".github/workflows/publish-existing-ipa.yml")')"
+          test "$verified" = true
+          if gh release view wave-ios-82-2 >/dev/null 2>&1; then
+            echo "Release wave-ios-82-2 already exists."
+            exit 1
+          fi
+
+      - name: Download the verified IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --name WavePlayer-iOS --dir release
+          test -s release/WavePlayer.ipa
+          file release/WavePlayer.ipa
+
+      - name: Publish for SideStore
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create wave-ios-82-2 release/WavePlayer.ipa \
+            --target "$GITHUB_SHA" \
+            --title "Wave Player iOS - build 82" \
+            --notes "IPA built successfully in run $SOURCE_RUN from $SOURCE_SHA. The application files match main. Download WavePlayer.ipa and open it in SideStore." \
+            --latest
