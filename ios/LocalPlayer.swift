@@ -31,6 +31,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var disconnectedHeadphones: Set<String> = []
     private static let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
     private var timer: Timer?
+    private var userPaused = false
     private var artwork: MPMediaItemArtwork?
     private var countedCurrentPlay = false
     private var listenedSeconds = 0.0
@@ -610,7 +611,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             state.unshuffledQueue = nil
         }
         return jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0,
-                    rememberCurrent: false, rollbackState: previousState)
+                    rememberCurrent: false, rollbackState: previousState, startPlaybackOverride: true)
     }
 
     func prepareSelection(_ id: String, completion: @escaping (PreparedSelection?) -> Void) {
@@ -884,7 +885,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let previousEqualized = equalizedAudio
         let previousLoop = segmentLoop
         let previousArtwork = artwork
-        let wasPlaying = startPlaybackOverride ?? playing
+        let wasPlaying = startPlaybackOverride ?? !userPaused
         segmentLoop = nil
         audio = nil
         equalizedAudio = nil
@@ -908,6 +909,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         countedCurrentPlay = false
         listenedSeconds = 0
         if wasPlaying { startTimer() } else { stopTimer() }
+        userPaused = !wasPlaying
         persist()
         publish()
         return true
@@ -983,6 +985,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 persist()
                 publish()
             }
+              if startPlayback { userPaused = false }
             return true
         } catch {
             discardAudioPreparation()
@@ -1222,6 +1225,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func pause() {
+        userPaused = true
         stopCrossfade()
         cancelScheduledAudio()
         disconnectedHeadphones.removeAll()

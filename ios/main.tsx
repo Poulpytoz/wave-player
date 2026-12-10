@@ -8,6 +8,9 @@ import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track
 import { EqualizerPanel, type EqualizerSettings } from './EqualizerPanel';
 import { ListeningStatistics, type DailyListening } from './ListeningStatistics';
 import { mergeWaveState } from './bridgeState';
+import { trackFolder, buildFolderEntries, immediateFolders } from './folderNavigation';
+import { useSystemVolume } from './useSystemVolume';
+import { PlayerTransport } from './PlayerTransport';
 import { matchTrack, searchText, type SearchScope } from './librarySearch';
 import '../src/styles.css';
 import './mobile.css';
@@ -151,11 +154,6 @@ function PlaylistAddForm({ playlists, onAdd, onCancel }: {
   </form>;
 }
 
-function trackFolder(track: Track) {
-  const parents = track.relPath.split('/').slice(0, -1);
-  return parents.length ? parents : [track.libraryFolderName || 'Imports'];
-}
-
 function shuffled<T>(items: T[]) {
   const result = [...items];
   for (let index = result.length - 1; index > 0; index--) {
@@ -222,6 +220,7 @@ function Wave() {
   const [settingsSearch, setSettingsSearch] = useState<string | null>(null);
   const [equalizerOpen, setEqualizerOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
+  const [folderBrowserPath, setFolderBrowserPath] = useState<string[]>([]);
   const [folderOptionsOpen, setFolderOptionsOpen] = useState(false);
   const [collectionPage, setCollectionPage] = useState<'menu' | 'genres' | null>(null);
   const [shuffleMode, setShuffleMode] = useState(-1);
@@ -256,7 +255,6 @@ function Wave() {
   const [timings, setTimings] = useState<PlaybackTimings>();
   const [queueOpen, setQueueOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
-  const volumeSlot = useRef<HTMLDivElement>(null);
   const queuePanel = useRef<HTMLElement>(null);
   const queueDrag = useRef<{ pointer: number; index: number; id: string } | null>(null);
   const [queueDrop, setQueueDrop] = useState<number>();
@@ -267,6 +265,7 @@ function Wave() {
   const [confirmPlaylistDelete, setConfirmPlaylistDelete] = useState(false);
   const playingId = state?.queue[state.index];
   const currentId = pendingPlay?.id ?? playingId;
+  const volumeSlot = useSystemVolume(expanded && Boolean(currentId), send);
   const tracksById = useMemo(() => new Map(state?.tracks.map(track => [track.id, track])), [state?.tracks]);
   const currentTrack = currentId ? tracksById.get(currentId) : undefined;
   const [trackTransition, setTrackTransition] = useState<{ outgoing: Track; direction: 'left' | 'right' }>();
@@ -284,23 +283,8 @@ function Wave() {
     const timer = window.setTimeout(() => setTrackTransition(undefined), 350);
     return () => window.clearTimeout(timer);
   }, [outgoingTrack, currentId]);
-  const allFolders = useMemo(() => {
-    const entries = new Map<string, { path: string[]; count: number }>();
-    for (const name of state?.importedFolderNames ?? []) {
-      entries.set(JSON.stringify([name]), { path: [name], count: 0 });
-    }
-    for (const track of state?.tracks ?? []) {
-      const path = trackFolder(track);
-      for (let depth = 1; depth <= path.length; depth++) {
-        const parts = path.slice(0, depth);
-        const key = JSON.stringify(parts);
-        const entry = entries.get(key);
-        if (entry) entry.count++;
-        else entries.set(key, { path: parts, count: 1 });
-      }
-    }
-    return [...entries.values()].sort((a, b) => a.path.join(' / ').localeCompare(b.path.join(' / '), 'fr', { numeric: true }));
-  }, [state?.tracks, state?.importedFolderNames]);
+  const allFolders = useMemo(() => buildFolderEntries(state?.tracks ?? [], state?.importedFolderNames ?? []),
+    [state?.tracks, state?.importedFolderNames]);
   useEffect(() => { setFolderOptionsOpen(false); }, [folder]);
   const genres = useMemo(() => [...new Set((state?.tracks ?? []).flatMap(track => track.genre).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'fr')), [state?.tracks]);
@@ -410,32 +394,6 @@ function Wave() {
 
 
   useEffect(() => { setInfoOpen(false); }, [currentId]);
-  useLayoutEffect(() => {
-    if (!expanded || !currentId) return;
-    const slot = volumeSlot.current;
-    if (!slot) return;
-    const scroll = slot.closest('.offline-player-scroll');
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const rect = slot.getBoundingClientRect();
-      send('systemVolumeFrame', { visible: true, x: rect.left,
-        y: rect.top, width: rect.width, height: rect.height });
-    };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
-    update();
-    scroll?.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
-    const observer = new ResizeObserver(schedule);
-    observer.observe(slot);
-    return () => {
-      scroll?.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
-      observer.disconnect();
-      if (frame) cancelAnimationFrame(frame);
-      send('systemVolumeFrame', { visible: false });
-    };
-  }, [expanded, currentId]);
 
   useEffect(() => {
     window.waveState = (next) => {
@@ -539,22 +497,16 @@ function Wave() {
   }, [expanded, currentId, peaks, pendingPlay?.request]);
 
   useEffect(() => {
+    send('settingsBackGesture', { enabled: settingsOpen });
+    return () => send('settingsBackGesture', { enabled: false });
+  }, [settingsOpen]);
+
+  useEffect(() => {
     window.waveSettingsBack = () => {
-      if (infoOpen) setInfoOpen(false);
-      else if (queueOpen) setQueueOpen(false);
-      else if (equalizerOpen) setEqualizerOpen(false);
-      else if (settingsOpen) goBackSettings();
-      else if (expanded) dismissPlayer();
-      else if (searchOpen) setSearchOpen(false);
-      else if (foldersOpen) setFoldersOpen(false);
-      else if (collectionPage) setCollectionPage(null);
-      else if (playlistSelection) setPlaylistSelection(undefined);
-      else if (folder?.length) setFolder(folder.slice(0, -1));
-      else if (folder || collection || trackCategory) openCategory();
+      if (settingsOpen) goBackSettings();
     };
     return () => { window.waveSettingsBack = () => {}; };
-  }, [infoOpen, queueOpen, equalizerOpen, settingsOpen, settingsSection, searchOpen, foldersOpen,
-    collectionPage, playlistSelection, expanded, folder, collection, trackCategory]);
+  }, [settingsOpen, settingsSection]);
   if (!state) return <p role="status">{window.webkit ? 'Chargement de la bibliothèque…' : 'Ouvrez Wave Player sur iPhone.'}</p>;
   const current = currentTrack;
   const seekTo = (seconds: number) => {
@@ -580,21 +532,11 @@ function Wave() {
   };
   const repeatModes = ['off', 'all', 'one', 'stop'];
   const repeatLabels: Record<string, string> = { off: 'Répéter', all: 'Répéter la file', one: 'Répéter le titre', stop: 'Arrêt après ce titre' };
-  const transport = (full: boolean) => <div className={full ? 'offline-transport' : 'offline-mini-transport'}
-    onClick={event => {
-      if (!full && current && event.target === event.currentTarget) {
-        rememberPlaybackOrigin();
-        setExpanded(true);
-      }
-    }}>
-    <button aria-label="Précédent" disabled={!current} onClick={() => changeTrack('previous')}><SkipBack fill="currentColor" /></button>
-    {full && <button className="offline-skip" aria-label="Reculer de 10 secondes" onClick={() => send('skip', { seconds: -10 })}>−10 s</button>}
-    <button className="offline-transport-main" aria-label={state.playing ? 'Pause' : 'Lecture'} disabled={!current} onClick={toggle}>
-      {state.playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-    </button>
-    {full && <button className="offline-skip" aria-label="Avancer de 10 secondes" onClick={() => send('skip', { seconds: 10 })}>+10 s</button>}
-    <button aria-label="Suivant" disabled={!current || !state.canAdvance} onClick={() => changeTrack('next')}><SkipForward fill="currentColor" /></button>
-  </div>;
+  const transport = (full: boolean) => <PlayerTransport full={full} hasTrack={Boolean(current)}
+    playing={state.playing} canAdvance={state.canAdvance}
+    onPrevious={() => changeTrack('previous')} onNext={() => changeTrack('next')} onToggle={toggle}
+    onSkip={seconds => send('skip', { seconds })}
+    onOpen={() => { rememberPlaybackOrigin(); setExpanded(true); }} />;
   const dismissPlayer = (restoreOrigin = true) => {
     if (closingAnimation.current) return;
     send('playerTransition');
@@ -819,7 +761,7 @@ function Wave() {
   const collectionItems: { label: string; icon: typeof Music2; open: () => void; detail?: string | number; disabled?: boolean }[] = [
     { label: 'Toutes les chansons', icon: Music2, open: () => fromCollection() },
     { label: 'Gérer les titres', icon: ListMusic, open: () => { fromCollection(); setManageTracks(true); } },
-    { label: 'Dossiers', icon: Folder, open: () => { setCollectionPage(null); setFoldersOpen(true); } },
+    { label: 'Dossiers', icon: Folder, open: () => { setCollectionPage(null); setFolderBrowserPath([]); setFoldersOpen(true); } },
     { label: 'Structure de dossiers', icon: FolderTree, open: () => fromCollection('tracks', []) },
     { label: 'Albums', icon: Disc3, open: () => fromCollection('albums') },
     { label: 'Artistes', icon: Mic2, open: () => fromCollection('artists') },
@@ -995,7 +937,7 @@ function Wave() {
         <div className="offline-storage">
           <p>{state.tracks.length} titres · {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
             .format(audioSize / (audioSize >= 1e9 ? 1e9 : 1e6))} {audioSize >= 1e9 ? 'Go' : 'Mo'} d’audio indexé</p>
-          <p>La bibliothèque locale conserve les références aux dossiers source, les favoris, les playlists, les statistiques et les signets. Garde les fichiers audio à leur emplacement d’origine pour pouvoir les lire.</p>
+          <p>La bibliothèque locale conserve les références aux dossiers source, les favoris, les playlists, les statistiques et les signets. Garde les fichiers audio à leur emplacement d'origine pour pouvoir les lire.</p>
           <div className="offline-settings-actions">
             <button onClick={() => send('exportLibrary')}>Sauvegarder la bibliothèque</button>
             <button disabled={state.importing || state.restoringBackup} onClick={() => send('prepareLegacyRollback')}>
@@ -1082,15 +1024,15 @@ function Wave() {
       </section>}
       {foldersOpen && <section className="offline-search-page" aria-label="Tous les dossiers">
         <header className="offline-header">
-          <button onClick={() => setFoldersOpen(false)}>‹ Retour</button><h1>Tous les dossiers</h1>
+          <button onClick={() => folderBrowserPath.length ? setFolderBrowserPath(folderBrowserPath.slice(0, -1)) : setFoldersOpen(false)}>‹ Retour</button><h1>{folderBrowserPath[folderBrowserPath.length - 1] ?? 'Dossiers musicaux'}</h1>
         </header>
-        {allFolders.map(({ path, count }) => <button type="button" className="offline-folder-row"
-          key={JSON.stringify(path)} onClick={() => {
-            openCategory(undefined, path);
-            setFoldersOpen(false);
-            window.scrollTo(0, 0);
-          }}>
-          <Folder size={18} /><span>{path.join(' / ')}</span><small>{count} {count === 1 ? 'titre' : 'titres'}</small>
+        {folderBrowserPath.length > 0 && <button type="button" className="offline-folder-row" onClick={() => {
+          openCategory(undefined, folderBrowserPath);
+          setFoldersOpen(false);
+        }}><ListMusic size={18} /><span>Voir les titres de ce dossier</span></button>}
+        {immediateFolders(allFolders, folderBrowserPath).map(({ path, count }) => <button type="button" className="offline-folder-row"
+          key={JSON.stringify(path)} onClick={() => setFolderBrowserPath(path)}>
+          <Folder size={18} /><span>{path[path.length - 1]}</span><small>{count} {count === 1 ? 'titre' : 'titres'}</small>
         </button>)}
         {!allFolders.length && <p>Aucun dossier importé.</p>}
       </section>}
@@ -1117,7 +1059,7 @@ function Wave() {
             onClick={() => setFolderOptionsOpen(!folderOptionsOpen)}>⋮</button>
         </nav>
         {folderOptionsOpen && <div className="offline-folder-nav">
-          <button type="button" onClick={() => setFoldersOpen(true)}>Tous les dossiers</button>
+          <button type="button" onClick={() => { setFolderBrowserPath([]); setFoldersOpen(true); }}>Tous les dossiers</button>
           {folders.subtree.length > 0 && <>
           <button onClick={() => playFolder(false)}><Play size={16} /> Lire le dossier</button>
           <button onClick={() => playFolder(true)}><Shuffle size={16} /> Mélanger le dossier</button>

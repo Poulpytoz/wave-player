@@ -62,6 +62,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private let player: LocalPlayer
     private var web: WKWebView!
     private let systemVolume = MPVolumeView(frame: .zero)
+      private var settingsBackGesture: UIScreenEdgePanGestureRecognizer?
     private var ready = false
     private var openPlayerOnNextSnapshot = false
     private var importing = false
@@ -139,6 +140,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         backGesture.edges = .left
         backGesture.cancelsTouchesInView = false
         backGesture.delegate = self
+          backGesture.isEnabled = false
+          settingsBackGesture = backGesture
         view.addGestureRecognizer(backGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
@@ -378,6 +381,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if !systemVolume.isHidden && (player.preferences.playbackVolume ?? 1) < 1 {
                 player.setPlaybackVolume(1)
             }
+        case "settingsBackGesture":
+            settingsBackGesture?.isEnabled = data["enabled"] as? Bool == true
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")
@@ -662,7 +667,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let matches = player.state.tracks.filter { requested.contains($0.id) }.map(\.id)
         guard !matches.isEmpty, presentedViewController == nil else { return }
         let alert = UIAlertController(title: "Supprimer \(matches.count) morceau(x) ?",
-            message: "Les morceaux seront retirés de la bibliothèque. Les fichiers audio d’origine restent sur l’iPhone.",
+            message: "Les morceaux seront retirés de la bibliothèque. Les fichiers audio d’origine restent sur l'iPhone.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
         alert.addAction(UIAlertAction(title: "Supprimer", style: .destructive) { [weak self] _ in
