@@ -58,6 +58,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         defer { selectedPreparation = nil }
         if previous { self.previous() } else { next() }
     }
+    func skipTrack(to index: Int, prepared: PreparedSelection) {
+        guard state.queue.indices.contains(index), state.queue[index] == prepared.id else { return }
+        selectedPreparation = prepared
+        defer { selectedPreparation = nil }
+        _ = manualJump(to: index)
+    }
     private var upcomingIndex: Int? {
         if state.queue.indices.contains(state.index + 1) { return state.index + 1 }
         return state.repeatMode == "all" && !state.queue.isEmpty ? 0 : nil
