@@ -613,9 +613,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
             autoreleasepool {
-            let equalized: (any EngineAudioPlaying)? = (experimental
-                ? (try? UnifiedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil)
-                ?? (settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil)
+            let equalized = Self.makeEngine(library: library, track: track, settings: settings,
+                                            experimental: experimental)
             guard !operation.isCancelled else { return }
             let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
             // Artwork is loaded after playback starts; it must not delay a selected track.
@@ -627,6 +626,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             }
         }
         selectionPreparationQueue.addOperation(operation)
+    }
+
+    private static func makeEngine(library: LocalLibrary, track: LocalTrack, settings: LocalEqualizer,
+                                   experimental: Bool) -> (any EngineAudioPlaying)? {
+        guard experimental || settings.enabled else { return nil }
+        do {
+            let source = try library.audioSource(track)
+            if experimental {
+                do { return try UnifiedAudioPlayer(source: source, settings: settings) }
+                catch { DiagnosticLog.shared.record("audio.unified.open.failed", error: error) }
+            }
+            if settings.enabled { return try EqualizedAudioPlayer(source: source, settings: settings) }
+        } catch { DiagnosticLog.shared.record("audio.engine.open.failed", error: error) }
+        return nil
     }
 
     func reportUnavailableTrack(_ id: String) {
@@ -899,16 +912,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if (equalizer.enabled || preferences.experimentalUnifiedAudio == true), audio == nil {
                 do {
                     if equalizedAudio == nil {
-                        let player: any EngineAudioPlaying = try selectedPreparation?.equalized
-                            ?? (preferences.experimentalUnifiedAudio == true
-                                ? (try? UnifiedAudioPlayer(source: library.audioSource(track), settings: equalizer)) : nil)
-                            ?? EqualizedAudioPlayer(source: library.audioSource(track), settings: equalizer)
-                        player.configure(equalizer)
-                        player.finished = { [weak self, weak player] in
-                            guard let self, let player, self.equalizedAudio === player else { return }
-                            self.finishTrack(success: true)
-                        }
-                        equalizedAudio = player
+                        if let player = selectedPreparation?.equalized ?? Self.makeEngine(
+                            library: library, track: track, settings: equalizer,
+                            experimental: preferences.experimentalUnifiedAudio == true) {
+                            player.configure(equalizer)
+                            player.finished = { [weak self, weak player] in
+                                guard let self, let player, self.equalizedAudio === player else { return }
+                                self.finishTrack(success: true)
+                            }
+                            equalizedAudio = player
+                        } else { fallback = true }
                     }
                     if startPlayback, let player = equalizedAudio, !player.playing {
                         player.setVolume(playbackVolume(for: track))
@@ -949,7 +962,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             }
             if artwork == nil { artwork = loadArtwork(track) }
             resumeAfterInterruption = false
-            message = fallback || (equalizer.enabled && equalizedAudio == nil) ? "Égaliseur indisponible pour ce fichier." : ""
+            message = fallback || ((equalizer.enabled || preferences.experimentalUnifiedAudio == true) && equalizedAudio == nil)
+                ? (preferences.experimentalUnifiedAudio == true ? "Moteur expérimental indisponible : lecture de secours active."
+                    : "Égaliseur indisponible pour ce fichier.") : ""
             if commit {
                 if startPlayback { startTimer() } else { stopTimer() }
                 persist()
