@@ -89,6 +89,7 @@ const preferenceFields = [
   ['coverBackdrop', 'Estomper la pochette en arrière-plan'],
   ['gapless', 'Enchaîner sans pause (lecture standard)'],
   ['manualCrossfade', 'Fondu sur Précédent et Suivant (lecture standard)'],
+  ['experimentalUnifiedAudio', 'Tester le moteur audio expérimental'],
   ['hideShortTracks', 'Masquer les titres de moins de 30 secondes'],
 ] as const;
 type PreferenceKey = (typeof preferenceFields)[number][0];
@@ -109,7 +110,7 @@ const settingsSections = [
 type SettingsSection = (typeof settingsSections)[number]['id'];
 const preferenceSections: Record<PreferenceKey, SettingsSection> = {
   resumeHeadphones: 'headphones', keepScreenOn: 'appearance', lockScreenArtwork: 'lock',
-  coverBackdrop: 'backdrop', gapless: 'audio', manualCrossfade: 'audio', hideShortTracks: 'library',
+  coverBackdrop: 'backdrop', gapless: 'audio', manualCrossfade: 'audio', experimentalUnifiedAudio: 'audio', hideShortTracks: 'library',
 };
 const trackFields = [
   ['title', 'Titre'], ['artist', 'Artiste'], ['album', 'Album'], ['albumArtist', 'Artiste de l’album'], ['genre', 'Genres séparés par des virgules'],
