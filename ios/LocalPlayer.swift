@@ -1105,12 +1105,17 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         audioPreparationQueue.async { [weak self] in
             autoreleasepool {
             let player = try? library.makeAudioPlayer(track)
-            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.audioPreparation?.token == token, self.playing,
                       self.upcomingTrackId == id, let player else { return }
-                if let image { self.preparedArtwork = (id, image) }
                 if player.prepareToPlay() { self.preparedAudio = player }
+            }
+            if track.coverUrl != nil, let image = UIImage(contentsOfFile: library.coverURL(id).path) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.audioPreparation?.token == token,
+                          self.upcomingTrackId == id else { return }
+                    self.preparedArtwork = (id, image)
+                }
             }
             }
         }
