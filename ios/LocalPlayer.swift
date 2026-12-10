@@ -984,6 +984,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func beginCrossfadeIfReady() {
         let configuredDuration = Double(preferences.crossfadeSeconds ?? 0)
+        if let unified = equalizedAudio as? UnifiedAudioPlayer, configuredDuration > 0,
+           state.repeatMode != "one", state.repeatMode != "stop", let index = upcomingIndex,
+           index != state.index, unified.duration - unified.position <= configuredDuration,
+           unified.duration - unified.position > 0.05 {
+            _ = transitionUnified(to: index, duration: configuredDuration)
+            return
+        }
         guard configuredDuration > 0, !equalizer.enabled, fadingAudio == nil,
               state.repeatMode != "one", state.repeatMode != "stop",
               let outgoing = audio, let incoming = preparedAudio, let index = upcomingIndex,
@@ -998,6 +1005,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private func manualJump(to index: Int) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
         let start = index == state.index ? 0 : (state.longTrackPositions?[state.queue[index]] ?? 0)
+        if preferences.manualCrossfade == true, playing, index != state.index,
+           equalizedAudio is UnifiedAudioPlayer,
+           transitionUnified(to: index, duration: 0.35, startAt: start) { return true }
         guard preferences.manualCrossfade == true, !equalizer.enabled, playing,
               index != state.index, let outgoing = audio,
               let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return jump(to: index, startAt: start) }
@@ -1009,6 +1019,31 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard duration > 0.05, crossfade(from: outgoing, to: incoming, track: track, index: index, duration: duration, startAt: start)
             else { return jump(to: index, startAt: start) }
         return true
+    }
+
+    private func transitionUnified(to index: Int, duration: Double, startAt: Double = 0) -> Bool {
+        guard let unified = equalizedAudio as? UnifiedAudioPlayer,
+              state.queue.indices.contains(index), index != state.index,
+              let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return false }
+        do {
+            try unified.prepareNext(library.audioSource(track), startingAt: startAt)
+            rememberLongTrackPosition()
+            guard unified.crossfade(seconds: min(duration, unified.duration - unified.position),
+                                    incomingGain: playbackVolume(for: track)) else { return false }
+            segmentLoop = nil
+            state.index = index
+            state.position = startAt
+            countedCurrentPlay = false
+            listenedSeconds = 0
+            previousTick = Date()
+            artwork = loadArtwork(track)
+            persist()
+            publish()
+            return true
+        } catch {
+            DiagnosticLog.shared.record("audio.unified.transition.failed", error: error)
+            return false
+        }
     }
 
     private func crossfade(from outgoing: AVAudioPlayer, to incoming: AVAudioPlayer,
@@ -1053,6 +1088,35 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     private func scheduleGaplessIfReady() {
+        if let unified = equalizedAudio as? UnifiedAudioPlayer, preferences.gapless == true,
+           (preferences.crossfadeSeconds ?? 0) == 0, segmentLoop == nil,
+           state.repeatMode != "one", state.repeatMode != "stop", !unified.hasArmedGapless,
+           let index = upcomingIndex, index != state.index,
+           let track = state.tracks.first(where: { $0.id == state.queue[index] }) {
+            let remaining = unified.duration - unified.position
+            if remaining >= 0.06, remaining <= 1.25 {
+                do {
+                    try unified.prepareNext(library.audioSource(track))
+                    _ = unified.armGapless { [weak self, weak unified] in
+                        guard let self, let unified, self.equalizedAudio === unified,
+                              self.state.queue.indices.contains(index), self.state.queue[index] == track.id else { return }
+                        if self.state.queue.indices.contains(self.state.index) {
+                            self.state.longTrackPositions?.removeValue(forKey: self.state.queue[self.state.index])
+                        }
+                        self.segmentLoop = nil
+                        self.state.index = index
+                        self.state.position = 0
+                        self.countedCurrentPlay = false
+                        self.listenedSeconds = 0
+                        self.previousTick = Date()
+                        self.artwork = self.loadArtwork(track)
+                        self.persist()
+                        self.publish()
+                    }
+                } catch { DiagnosticLog.shared.record("audio.unified.gapless.failed", error: error) }
+            }
+            return
+        }
         guard allowsGapless, scheduledAudio == nil, let outgoing = audio, let incoming = preparedAudio,
               let index = upcomingIndex, index != state.index,
               audioPreparation?.id == state.queue[index],
