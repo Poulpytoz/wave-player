@@ -74,6 +74,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var sentListening: [String: LocalListeningStats]?
     private var selectionRequest: Int?
     private var manualSelection: UUID?
+    private var pendingSkipIndex: Int?
     private lazy var backupExcluded = player.library.backupExcluded
     private lazy var waveMP3BackupExcluded = player.library.waveMP3BackupExcluded
     private var waveformPauseUntil = Date.distantPast
@@ -176,6 +177,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         sentListening = nil
         selectionRequest = nil
         manualSelection = nil
+        pendingSkipIndex = nil
         requestedWaveformId = nil
         deliveredWaveformId = nil
         pauseWaveformPreparation()
@@ -281,6 +283,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "play":
             let playRequestedAt = Date()
             manualSelection = nil
+            pendingSkipIndex = nil
             if let request = data["request"] as? Int {
                 selectionRequest = request
                 delayBackgroundWaveforms()
@@ -402,26 +405,35 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     private func cancelSelection() {
         manualSelection = nil
+        pendingSkipIndex = nil
         guard let request = selectionRequest else { return }
         selectionRequest = nil
         web.evaluateJavaScript("window.wavePlayComplete?.(\(request), false)")
     }
 
     private func skipTrack(previous: Bool) {
+        let origin = pendingSkipIndex ?? player.state.index
         cancelSelection()
         delayBackgroundWaveforms()
-        guard let id = previous ? player.previousTrackId : player.upcomingTrackId else { return }
+        let queue = player.state.queue
+        guard !queue.isEmpty else { return }
+        let nextIndex = previous ? origin - 1 : origin + 1
+        let target = !previous && nextIndex == queue.count && player.state.repeatMode == "all" ? 0 : nextIndex
+        guard queue.indices.contains(target) else { return }
+        let id = queue[target]
         if player.hasPreparedAudio(for: id) {
-            if previous { player.previous() } else { player.next() }
+            player.skipTrack(to: target, prepared: PreparedSelection(id: id, audio: nil, equalized: nil, image: nil))
             return
         }
         let token = UUID()
         manualSelection = token
+        pendingSkipIndex = target
         player.prepareSelection(id) { [weak self] prepared in
             guard let self, self.manualSelection == token else { return }
             self.manualSelection = nil
-            guard id == (previous ? self.player.previousTrackId : self.player.upcomingTrackId) else { return }
-            if let prepared { self.player.skipTrack(previous: previous, prepared: prepared) }
+            self.pendingSkipIndex = nil
+            guard self.player.state.queue.indices.contains(target), self.player.state.queue[target] == id else { return }
+            if let prepared { self.player.skipTrack(to: target, prepared: prepared) }
             else { self.player.reportUnavailableTrack(id) }
         }
     }
