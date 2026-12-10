@@ -12,7 +12,18 @@ struct LocalEqualizer: Codable {
     var limiter: Bool?
 }
 
-final class EqualizedAudioPlayer {
+protocol EngineAudioPlaying: AnyObject {
+    var playing: Bool { get }
+    var duration: Double { get }
+    var position: Double { get }
+    var finished: (() -> Void)? { get set }
+    func configure(_ settings: LocalEqualizer)
+    func setVolume(_ volume: Float)
+    func play(from seconds: Double) throws
+    func stop(at seconds: Double)
+}
+
+final class EqualizedAudioPlayer: EngineAudioPlaying {
     private let source: AudioSourceAccess
     private let file: AVAudioFile
     private let engine = AVAudioEngine()

@@ -16,5 +16,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src"]
+  "include": ["ios/**/*.tsx", "src/components/Library.tsx", "src/lib/format.ts", "src/types/music.ts", "src/env.d.ts"]
 }

@@ -2,7 +2,7 @@ name: Wave Player iOS IPA
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/ios-only, phase9/unified-audio]
     paths:
       - '.github/workflows/ios-ipa.yml'
       - 'ios/**'
@@ -37,6 +37,12 @@ jobs:
           cache: npm
       - name: Install npm dependencies
         run: npm ci
+      - name: Test TypeScript logic
+        run: npm run test
+      - name: Test diagnostic log on macOS
+        run: |
+          swiftc -parse-as-library ios/DiagnosticLog.swift tests/DiagnosticLogTests.swift -o "$RUNNER_TEMP/wave-diagnostics-test"
+          "$RUNNER_TEMP/wave-diagnostics-test"
       - name: Build and verify iPhone IPA
         run: bash ios/build-ipa.sh
       - name: Upload WavePlayer.ipa

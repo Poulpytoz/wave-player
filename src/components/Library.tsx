@@ -1,11 +1,12 @@
 import { ArrowRightToLine, FolderTree, Heart, ListMusic, Search, Sparkles } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Album, Artist, ListeningTrackStats, Playlist, SmartPlaylist, Track } from '../types/music';
 import { formatTime } from '../lib/format';
-import { withAuthUrl } from '../lib/api';
+import { sortTracks, type SortKey } from '../lib/sortTracks';
+import { TRACK_ROW_HEIGHT, virtualRange } from '../lib/virtualRange';
+import { albumIdentity, filterAlbums, indexAlbums } from '../lib/albumIndex';
 
 export type LibraryView = 'tracks' | 'artists' | 'albums' | 'playlists' | 'favorites' | 'smart' | 'most-played';
-type SortKey = 'library' | 'title' | 'artist' | 'album' | 'recent' | 'duration' | 'plays';
 
 type OpenCollection = {
   id: string;
@@ -47,6 +48,8 @@ interface Props {
   onDeleteSelection?: (ids: string[]) => void;
   matchesSearch?: (track: Track, query: string) => boolean;
   preservePlaylistOrder?: boolean;
+  revealToken?: number;
+  onRevealMissing?: (trackId: string) => void;
 }
 
 const webViews = ['tracks', 'favorites', 'most-played', 'artists', 'albums', 'playlists', 'smart'] as const;
@@ -60,32 +63,6 @@ const SORT_LABELS: Record<SortKey, string> = {
   duration: 'Duree',
   plays: 'Ecoutes'
 };
-
-function sortTracks(tracks: Track[], sortKey: SortKey, listeningStats: Record<string, ListeningTrackStats>) {
-  const sorted = [...tracks];
-  switch (sortKey) {
-    case 'title':
-      return sorted.sort((a, b) => a.title.localeCompare(b.title) || a.artist.localeCompare(b.artist));
-    case 'artist':
-      return sorted.sort((a, b) => a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album) || a.title.localeCompare(b.title));
-    case 'album':
-      return sorted.sort((a, b) =>
-        a.album.localeCompare(b.album) ||
-        ((a.discNo ?? 0) - (b.discNo ?? 0)) ||
-        ((a.trackNo ?? 0) - (b.trackNo ?? 0)) ||
-        a.title.localeCompare(b.title)
-      );
-    case 'recent':
-      return sorted.sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime());
-    case 'duration':
-      return sorted.sort((a, b) => b.duration - a.duration || a.title.localeCompare(b.title));
-    case 'plays':
-      return sorted.sort((a, b) => (listeningStats[b.id]?.playCount ?? 0) - (listeningStats[a.id]?.playCount ?? 0) || a.title.localeCompare(b.title));
-    case 'library':
-    default:
-      return sorted;
-  }
-}
 
 export const Library = memo(function Library({
   tracks,
@@ -104,7 +81,7 @@ export const Library = memo(function Library({
   onFavorite,
   onPlayNext,
   onAddToQueue,
-  coverSource = withAuthUrl,
+  coverSource = (url) => url,
   showSearch = true,
   showFilters = true,
   showFolderFilter = true,
@@ -118,11 +95,14 @@ export const Library = memo(function Library({
   onDeleteSelection,
   matchesSearch,
   views = webViews,
-  preservePlaylistOrder = false
+  preservePlaylistOrder = false,
+  revealToken = 0,
+  onRevealMissing
 }: Props) {
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const tracksById = useMemo(() => new Map(tracks.map((track) => [track.id, track])), [tracks]);
   const albumsById = useMemo(() => new Map(albums.map((album) => [album.id, album])), [albums]);
+  const albumsByIdentity = useMemo(() => indexAlbums(albums), [albums]);
   const [openCollection, setOpenCollection] = useState<OpenCollection | null>(null);
   const [folderFilter, setFolderFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
@@ -131,6 +111,7 @@ export const Library = memo(function Library({
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const activeGenreFilter = active === 'tracks' ? 'all' : genreFilter;
   const trackListRef = useRef<HTMLDivElement | null>(null);
+  const [mountedRange, setMountedRange] = useState({ start: 0, end: 40 });
 
   const folderOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -176,7 +157,7 @@ export const Library = memo(function Library({
     filteredTracks.forEach((track) => {
       const current = counts.get(track.artist) ?? { trackCount: 0, albumIds: new Set<string>() };
       current.trackCount += 1;
-      const albumId = albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id;
+      const albumId = albumsByIdentity.get(albumIdentity(track.albumArtist, track.album))?.id;
       if (albumId) current.albumIds.add(albumId);
       counts.set(track.artist, current);
     });
@@ -188,10 +169,10 @@ export const Library = memo(function Library({
         albumCount: counts.get(artist.name)?.albumIds.size ?? artist.albumCount
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [albums, artists, filteredTracks]);
+  }, [albumsByIdentity, artists, filteredTracks]);
 
   const visibleAlbums = useMemo(
-    () => albums.filter((album) => filteredTracks.some((track) => track.album === album.title && track.albumArtist === album.artist)),
+    () => filterAlbums(albums, filteredTracks),
     [albums, filteredTracks]
   );
 
@@ -213,7 +194,60 @@ export const Library = memo(function Library({
   }, [active, favoriteSet, filteredTracks, listeningStats, openCollection, sortKey, sortedTracks, tracksById]);
   const visibleTracks = useMemo(() => allowReverseOrder && reverseOrder ? [...orderedTracks].reverse() : orderedTracks,
     [orderedTracks, allowReverseOrder, reverseOrder]);
-  const selectedIds = selection ? [...new Set(visibleTracks.filter(track => selection.has(track.id)).map(track => track.id))] : [];
+  const selectedIds = useMemo(() => selection
+    ? [...new Set(visibleTracks.filter(track => selection.has(track.id)).map(track => track.id))] : [],
+  [visibleTracks, selection]);
+  const virtual = visibleTracks.length > 200;
+  useLayoutEffect(() => {
+    if (!virtual) return;
+    const list = trackListRef.current;
+    if (!list) return;
+    const container = list.closest('.offline-search-page');
+    const target = container ?? window;
+    let frame = 0;
+    const update = () => {
+      const rect = list.getBoundingClientRect();
+      const viewport = container?.getBoundingClientRect();
+      const next = virtualRange(visibleTracks.length,
+        (viewport?.top ?? 0) - rect.top, (viewport?.bottom ?? window.innerHeight) - rect.top);
+      setMountedRange(previous => previous.start === next.start && previous.end === next.end ? previous : next);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
+    };
+    update();
+    target.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    const observer = new ResizeObserver(schedule);
+    observer.observe(list);
+    return () => {
+      target.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [virtual, visibleTracks.length, active, openCollection]);
+
+  useLayoutEffect(() => {
+    if (!revealToken || !currentTrackId) return;
+    const index = visibleTracks.findIndex(track => track.id === currentTrackId);
+    const list = trackListRef.current;
+    if (index < 0 || !list) {
+      onRevealMissing?.(currentTrackId);
+      return;
+    }
+    const container = list.closest<HTMLElement>('.offline-search-page');
+    const viewportTop = container?.getBoundingClientRect().top ?? 0;
+    const viewportHeight = container?.clientHeight ?? window.innerHeight;
+    const listTop = list.getBoundingClientRect().top;
+    const row = virtual ? null : list.querySelector<HTMLElement>('.track-row.current');
+    const rowTop = row ? row.getBoundingClientRect().top - listTop : index * TRACK_ROW_HEIGHT;
+    const rowHeight = row?.getBoundingClientRect().height ?? TRACK_ROW_HEIGHT;
+    const scrollTop = container?.scrollTop ?? window.scrollY;
+    const top = scrollTop + listTop - viewportTop + rowTop - (viewportHeight - rowHeight) / 2;
+    if (container) container.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    else window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  }, [revealToken, currentTrackId, virtual, visibleTracks, onRevealMissing]);
 
   const collectionAlbums = useMemo(() => {
     if (!openCollection?.albumIds?.length) return [];
@@ -250,7 +284,7 @@ export const Library = memo(function Library({
     const artistTracks = sortedTracks.filter((track) => track.artist === artist.name || track.albumArtist === artist.name);
     const albumIds = [...new Set(
       artistTracks
-        .map((track) => albums.find((album) => album.title === track.album && album.artist === track.albumArtist)?.id)
+        .map((track) => albumsByIdentity.get(albumIdentity(track.albumArtist, track.album))?.id)
         .filter((id): id is string => Boolean(id))
     )];
     openPlaylist({
@@ -367,11 +401,15 @@ export const Library = memo(function Library({
               onClick={() => onDeleteSelection(selectedIds)}>Supprimer ({selectedIds.length})</button>}
           </> : <button type="button" onClick={() => setSelection(new Set())}>Sélectionner</button>)}
         </div>}
-        <div ref={trackListRef} className={visibleTracks.length > 80 ? 'track-list scrollable' : 'track-list'}>
-          {visibleTracks.map((track, index) => (
+        <div ref={trackListRef} className={virtual ? 'track-list virtual' : visibleTracks.length > 80 ? 'track-list scrollable' : 'track-list'}
+          style={virtual ? { height: visibleTracks.length * TRACK_ROW_HEIGHT } : undefined}>
+          {(virtual ? visibleTracks.slice(mountedRange.start, mountedRange.end) : visibleTracks).map((track, localIndex) => {
+            const index = virtual ? mountedRange.start + localIndex : localIndex;
+            return (
             <article
               className={track.id === currentTrackId ? 'track-row current' : 'track-row'}
               key={track.id}
+              style={virtual ? { transform: `translateY(${index * TRACK_ROW_HEIGHT}px)` } : undefined}
             >
               <button type="button" className="row-main" aria-pressed={selection && !favoriteOnly ? selection.has(track.id) : undefined}
                 onPointerDown={favoriteOnly ? event => {
@@ -393,6 +431,7 @@ export const Library = memo(function Library({
                 <span className="track-copy">
                   <strong>{track.title}</strong>
                   <small>{track.artist}</small>
+                  {track.unavailable && <small>Fichier indisponible</small>}
                   {active === 'most-played' && <small className="listening-count">{listeningStats[track.id]?.playCount ?? 0} écoute{(listeningStats[track.id]?.playCount ?? 0) > 1 ? 's' : ''}</small>}
                 </span>
               </button>
@@ -419,7 +458,7 @@ export const Library = memo(function Library({
                 </button>
               </div>}
             </article>
-          ))}
+          ); })}
         </div>
         </>
       )}
@@ -454,7 +493,7 @@ export const Library = memo(function Library({
               <span>{playlist.trackIds.filter((id) => filteredTrackIds.has(id)).length} titres</span>
             </button>
           ))}
-          {!playlists.length && <article><strong>Aucune playlist</strong>{views === webViews && <span>Cree-les via l'API ou dans une prochaine iteration UI.</span>}</article>}
+          {!playlists.length && <article><strong>Aucune playlist</strong></article>}
         </div>
       )}
 

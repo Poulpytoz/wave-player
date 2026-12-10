@@ -13,6 +13,7 @@ export interface Track {
   libraryFolderId: string;
   libraryFolderName: string;
   size: number;
+  unavailable?: boolean;
   mime: string;
   hasCover: boolean;
   hasPeaks: boolean;
@@ -76,48 +77,3 @@ export interface SmartPlaylist {
   description: string;
   trackIds: string[];
 }
-
-export interface LibraryResponse {
-  allowedMusicRoots?: string[];
-  generatedAt: string;
-  tracks: Track[];
-  artists: Artist[];
-  albums: Album[];
-  playlists: Playlist[];
-  smartPlaylists: SmartPlaylist[];
-  favorites: string[];
-  listeningStats: Record<string, ListeningTrackStats>;
-  libraryFolders: LibraryFolder[];
-}
-
-export interface AccessContext {
-  mode: 'local' | 'remote';
-  clientIp: string;
-}
-
-export type TaskKind = 'scan' | 'peaks' | 'scan+peaks' | 'metube';
-export type TaskState = 'idle' | 'running' | 'completed' | 'failed';
-
-export interface TaskStatus {
-  kind?: TaskKind;
-  state: TaskState;
-  startedAt?: string;
-  updatedAt?: string;
-  total?: number;
-  processed?: number;
-  generated?: number;
-  skipped?: number;
-  failed?: number;
-  currentLabel?: string;
-  message?: string;
-  error?: string;
-  result?: {
-    generatedAt?: string;
-    imported?: number;
-    count?: number;
-    errors?: Array<{ title: string; error: string }>;
-  };
-}
-
-export type RepeatMode = 'off' | 'one' | 'all';
-export type ShuffleMode = 'off' | 'tracks' | 'folder' | 'genre';

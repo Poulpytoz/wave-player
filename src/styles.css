@@ -402,6 +402,9 @@ button:disabled {
   overflow: auto;
 }
 
+.track-list.virtual { display: block; position: relative; max-height: none; overflow: visible; }
+.track-list.virtual > .track-row { position: absolute; top: 0; left: 0; right: 0; height: 64px; min-height: 64px; }
+
 .track-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 54px auto;

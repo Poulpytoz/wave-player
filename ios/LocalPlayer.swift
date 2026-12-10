@@ -5,7 +5,7 @@ import UIKit
 struct PreparedSelection {
     let id: String
     let audio: AVAudioPlayer?
-    let equalized: EqualizedAudioPlayer?
+    let equalized: (any EngineAudioPlaying)?
     let image: UIImage?
 }
 
@@ -26,12 +26,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var preparedArtwork: (id: String, image: UIImage)?
     private var selectedPreparation: PreparedSelection?
     private var selectionPreparation: BlockOperation?
-    private var equalizedAudio: EqualizedAudioPlayer?
+    private var equalizedAudio: (any EngineAudioPlaying)?
     private var resumeAfterInterruption = false
     private var disconnectedHeadphones: Set<String> = []
     private static let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
     private var timer: Timer?
-    private var lastSave = Date()
+    private var userPaused = false
     private var artwork: MPMediaItemArtwork?
     private var countedCurrentPlay = false
     private var listenedSeconds = 0.0
@@ -59,6 +59,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         defer { selectedPreparation = nil }
         if previous { self.previous() } else { next() }
     }
+    func skipTrack(to index: Int, prepared: PreparedSelection) {
+        guard state.queue.indices.contains(index), state.queue[index] == prepared.id else { return }
+        selectedPreparation = prepared
+        defer { selectedPreparation = nil }
+        _ = manualJump(to: index)
+    }
     private var upcomingIndex: Int? {
         if state.queue.indices.contains(state.index + 1) { return state.index + 1 }
         return state.repeatMode == "all" && !state.queue.isEmpty ? 0 : nil
@@ -77,7 +83,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             listenedSeconds = state.currentPlaySeconds ?? 0
             countedCurrentPlay = state.currentPlayCounted ?? false
         }
-        library.cleanUnindexedMedia(state)
+        if !state.tracks.isEmpty && library.canCleanUnindexedMedia { library.cleanUnindexedMedia(state) }
         UIApplication.shared.isIdleTimerDisabled = preferences.keepScreenOn
         configureCommands()
         let center = NotificationCenter.default
@@ -98,11 +104,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.currentPlayCounted = countedCurrentPlay
         do {
             try library.save(state)
-            lastSave = Date()
         } catch {
+            DiagnosticLog.shared.record("library.save.failed", error: error)
             message = "Impossible d’enregistrer la bibliothèque."
             changed?()
         }
+    }
+
+    func prepareLegacyRollback() throws {
+        rememberLongTrackPosition()
+        state.position = position
+        state.currentPlaySeconds = listenedSeconds
+        state.currentPlayCounted = countedCurrentPlay
+        try library.save(state)
+        try library.prepareLegacyRollback(state)
     }
 
     private func rememberLongTrackPosition() {
@@ -116,27 +131,74 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    @discardableResult
     func addImports(_ tracks: [LocalTrack], failures: [String],
-                    folders: [ImportedFolder], previouslySaved: Int = 0) {
+                    folders: [ImportedFolder], previouslySaved: Int = 0, cancelled: Bool = false,
+                    updated: [LocalTrack] = [], moved: [RelocatedTrack] = [],
+                    missing: Set<String> = []) -> Bool {
         let original = state
         state.tracks += tracks
+        let changedTracks = Dictionary((updated + moved.map(\.track)).map { ($0.id, $0) },
+                                 uniquingKeysWith: { _, latest in latest })
+        var invalidated: [String] = []
+        for index in state.tracks.indices {
+            let old = state.tracks[index]
+            if let next = changedTracks[old.id] {
+                if old.size != next.size || old.sourceModifiedAt != next.sourceModifiedAt && old.sourceModifiedAt != nil {
+                    invalidated.append(old.id)
+                }
+                state.tracks[index] = next
+            } else if missing.contains(old.id) {
+                state.tracks[index].unavailable = true
+            }
+        }
         if !folders.isEmpty {
             var saved = Dictionary((state.importedFolders ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             for folder in folders { saved[folder.path] = folder }
             state.importedFolders = saved.values.sorted { $0.path < $1.path }
         }
         state.position = position
+        var previousReferences: [(String, Data)] = []
         do {
+            for move in moved {
+                previousReferences.append((move.track.id, try library.replaceReference(for: move)))
+            }
             try library.save(state)
-            message = "\(previouslySaved + tracks.count) morceau(x) importé(s)."
+            message = (cancelled ? "Import interrompu. " : "") + "\(previouslySaved + tracks.count) morceau(x) importé(s)."
             if !failures.isEmpty {
                 message += " Échec pour \(failures.count) fichier(s) : " + failures.prefix(4).joined(separator: " · ")
                 if failures.count > 4 { message += " · et \(failures.count - 4) autre(s)." }
             }
+            if !updated.isEmpty || !moved.isEmpty || !missing.isEmpty {
+                message += " \(updated.count) actualisé(s), \(moved.count) déplacé(s), \(missing.count) indisponible(s)."
+            }
+            invalidated.forEach { library.invalidateWaveform($0) }
         } catch {
+            for (id, data) in previousReferences.reversed() {
+                do { try library.restoreReference(data, id: id) }
+                catch { DiagnosticLog.shared.record("import.reference.rollback.failed", error: error) }
+            }
             state = original
             tracks.forEach { library.discard($0) }
             message = "Import annulé : impossible d’enregistrer l’index."
+            changed?()
+            return false
+        }
+        changed?()
+        return true
+    }
+
+    func markFoldersUnavailable(_ names: Set<String>) {
+        guard !names.isEmpty else { return }
+        let original = state
+        for index in state.tracks.indices where names.contains(state.tracks[index].libraryFolderName)
+            && state.tracks[index].libraryFolderId == "folder:" + state.tracks[index].libraryFolderName {
+            state.tracks[index].unavailable = true
+        }
+        do { try library.save(state) }
+        catch {
+            state = original
+            DiagnosticLog.shared.record("library.save.failed", error: error)
         }
         changed?()
     }
@@ -443,6 +505,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         case "manualCrossfade": settings.manualCrossfade = enabled
         case "hideShortTracks": settings.hideShortTracks = enabled
         case "gapless": settings.gapless = enabled
+        case "experimentalUnifiedAudio": settings.experimentalUnifiedAudio = enabled
         default: return
         }
         applyPreferences(settings)
@@ -450,6 +513,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     func applyPreferences(_ imported: LocalPreferences) {
         var settings = imported
+        let engineChanged = settings.experimentalUnifiedAudio != preferences.experimentalUnifiedAudio
         if let percentage = settings.countedAfterPercent, ![25, 50, 75, 90].contains(percentage) {
             settings.countedAfterPercent = nil
         }
@@ -464,7 +528,19 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         if (settings.crossfadeSeconds ?? 0) == 0 { stopCrossfade() }
         if !settings.resumeHeadphones { disconnectedHeadphones.removeAll() }
+        let wasPlaying = engineChanged && playing
+        let savedPosition = engineChanged ? position : 0
+        if engineChanged {
+            stopCrossfade()
+            cancelScheduledAudio()
+            equalizedAudio?.stop(at: savedPosition)
+            equalizedAudio = nil
+            audio?.stop()
+            audio = nil
+            state.position = savedPosition
+        }
         state.preferences = settings
+        if wasPlaying { resume(); return }
         if let track = current {
             let volume = playbackVolume(for: track)
             if fadingAudio == nil { audio?.volume = volume }
@@ -535,13 +611,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             state.unshuffledQueue = nil
         }
         return jump(to: state.queue.firstIndex(of: id) ?? 0, startAt: state.longTrackPositions?[id] ?? 0,
-                    rememberCurrent: false, rollbackState: previousState)
+                    rememberCurrent: false, rollbackState: previousState, startPlaybackOverride: true)
     }
 
     func prepareSelection(_ id: String, completion: @escaping (PreparedSelection?) -> Void) {
         guard let track = state.tracks.first(where: { $0.id == id }) else { completion(nil); return }
         let library = self.library
         let settings = equalizer
+        let experimental = preferences.experimentalUnifiedAudio == true
         selectionPreparation?.cancel()
         selectionPreparationQueue.maxConcurrentOperationCount = 1
         selectionPreparationQueue.qualityOfService = .userInitiated
@@ -550,11 +627,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
             autoreleasepool {
-            let equalized = settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil
+            let equalized = Self.makeEngine(library: library, track: track, settings: settings,
+                                            experimental: experimental)
             guard !operation.isCancelled else { return }
             let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
-            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
-            let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: image) : nil
+            // Artwork is loaded after playback starts; it must not delay a selected track.
+            let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: nil) : nil
             DispatchQueue.main.async {
                 guard !operation.isCancelled else { return }
                 completion(selection)
@@ -562,6 +640,20 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             }
         }
         selectionPreparationQueue.addOperation(operation)
+    }
+
+    private static func makeEngine(library: LocalLibrary, track: LocalTrack, settings: LocalEqualizer,
+                                   experimental: Bool) -> (any EngineAudioPlaying)? {
+        guard experimental || settings.enabled else { return nil }
+        do {
+            let source = try library.audioSource(track)
+            if experimental {
+                do { return try UnifiedAudioPlayer(source: source, settings: settings) }
+                catch { DiagnosticLog.shared.record("audio.unified.open.failed", error: error) }
+            }
+            if settings.enabled { return try EqualizedAudioPlayer(source: source, settings: settings) }
+        } catch { DiagnosticLog.shared.record("audio.engine.open.failed", error: error) }
+        return nil
     }
 
     func reportUnavailableTrack(_ id: String) {
@@ -784,7 +876,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     @discardableResult
-    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true, rollbackState: LocalIndex? = nil) -> Bool {
+    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true,
+              rollbackState: LocalIndex? = nil, startPlaybackOverride: Bool? = nil) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
         if rememberCurrent { rememberLongTrackPosition() }
         let previousState = rollbackState ?? state
@@ -792,13 +885,14 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let previousEqualized = equalizedAudio
         let previousLoop = segmentLoop
         let previousArtwork = artwork
+        let wasPlaying = startPlaybackOverride ?? !userPaused
         segmentLoop = nil
         audio = nil
         equalizedAudio = nil
         artwork = nil
         state.index = index
         state.position = startAt
-        guard resume(commit: false) else {
+        guard resume(commit: false, startPlayback: wasPlaying) else {
             state = previousState
             audio = previousAudio
             equalizedAudio = previousEqualized
@@ -814,14 +908,15 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         previousEqualized?.stop(at: 0)
         countedCurrentPlay = false
         listenedSeconds = 0
-        startTimer()
+        if wasPlaying { startTimer() } else { stopTimer() }
+        userPaused = !wasPlaying
         persist()
         publish()
         return true
     }
 
     @discardableResult
-    func resume(commit: Bool = true) -> Bool {
+    func resume(commit: Bool = true, startPlayback: Bool = true) -> Bool {
         disconnectedHeadphones.removeAll()
         guard let track = current else { return false }
         do {
@@ -829,19 +924,21 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if session.category != .playback { try session.setCategory(.playback) }
             try session.setActive(true)
             var fallback = false
-            if equalizer.enabled, audio == nil {
+            if (equalizer.enabled || preferences.experimentalUnifiedAudio == true), audio == nil {
                 do {
                     if equalizedAudio == nil {
-                        let player = try selectedPreparation?.equalized
-                            ?? EqualizedAudioPlayer(source: library.audioSource(track), settings: equalizer)
-                        player.configure(equalizer)
-                        player.finished = { [weak self, weak player] in
-                            guard let self, let player, self.equalizedAudio === player else { return }
-                            self.finishTrack(success: true)
-                        }
-                        equalizedAudio = player
+                        if let player = selectedPreparation?.equalized ?? Self.makeEngine(
+                            library: library, track: track, settings: equalizer,
+                            experimental: preferences.experimentalUnifiedAudio == true) {
+                            player.configure(equalizer)
+                            player.finished = { [weak self, weak player] in
+                                guard let self, let player, self.equalizedAudio === player else { return }
+                                self.finishTrack(success: true)
+                            }
+                            equalizedAudio = player
+                        } else { fallback = true }
                     }
-                    if let player = equalizedAudio, !player.playing {
+                    if startPlayback, let player = equalizedAudio, !player.playing {
                         player.setVolume(playbackVolume(for: track))
                         let start = player.position > 0 ? player.position : state.position
                         try player.play(from: start >= player.duration ? 0 : start)
@@ -859,7 +956,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 discardAudioPreparation()
                 let player = try prepared ?? library.makeAudioPlayer(track)
                 configureAudio(player)
-                if player.play() {
+                if !startPlayback {
+                    guard player.prepareToPlay() else { throw PlaybackError.cannotPlay }
+                    audio = player
+                } else if player.play() {
                     audio = player
                 } else if prepared != nil {
                     let retry = try library.makeAudioPlayer(track)
@@ -870,20 +970,26 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                     throw PlaybackError.cannotPlay
                 }
             } else if let audio {
-                if audio.currentTime >= audio.duration { audio.currentTime = 0 }
-                guard audio.play() else { throw PlaybackError.cannotPlay }
+                if startPlayback {
+                    if audio.currentTime >= audio.duration { audio.currentTime = 0 }
+                    guard audio.play() else { throw PlaybackError.cannotPlay }
+                }
             }
             if artwork == nil { artwork = loadArtwork(track) }
             resumeAfterInterruption = false
-            message = fallback || (equalizer.enabled && equalizedAudio == nil) ? "Égaliseur indisponible pour ce fichier." : ""
+            message = fallback || ((equalizer.enabled || preferences.experimentalUnifiedAudio == true) && equalizedAudio == nil)
+                ? (preferences.experimentalUnifiedAudio == true ? "Moteur expérimental indisponible : lecture de secours active."
+                    : "Égaliseur indisponible pour ce fichier.") : ""
             if commit {
-                startTimer()
+                if startPlayback { startTimer() } else { stopTimer() }
                 persist()
                 publish()
             }
+              if startPlayback { userPaused = false }
             return true
         } catch {
             discardAudioPreparation()
+            DiagnosticLog.shared.record("playback.open.failed", error: error)
             message = "Lecture impossible pour « \(track.title) »."
             if track.referencedAudio == true { message += " Vérifie que le fichier d’origine est accessible dans Fichiers." }
             if commit {
@@ -910,6 +1016,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func beginCrossfadeIfReady() {
         let configuredDuration = Double(preferences.crossfadeSeconds ?? 0)
+        if let unified = equalizedAudio as? UnifiedAudioPlayer, configuredDuration > 0,
+           state.repeatMode != "one", state.repeatMode != "stop", let index = upcomingIndex,
+           index != state.index, unified.duration - unified.position <= configuredDuration,
+           unified.duration - unified.position > 0.05 {
+            _ = transitionUnified(to: index, duration: configuredDuration)
+            return
+        }
         guard configuredDuration > 0, !equalizer.enabled, fadingAudio == nil,
               state.repeatMode != "one", state.repeatMode != "stop",
               let outgoing = audio, let incoming = preparedAudio, let index = upcomingIndex,
@@ -924,6 +1037,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private func manualJump(to index: Int) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
         let start = index == state.index ? 0 : (state.longTrackPositions?[state.queue[index]] ?? 0)
+        if preferences.manualCrossfade == true, playing, index != state.index,
+           equalizedAudio is UnifiedAudioPlayer,
+           transitionUnified(to: index, duration: 0.35, startAt: start) { return true }
         guard preferences.manualCrossfade == true, !equalizer.enabled, playing,
               index != state.index, let outgoing = audio,
               let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return jump(to: index, startAt: start) }
@@ -935,6 +1051,31 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard duration > 0.05, crossfade(from: outgoing, to: incoming, track: track, index: index, duration: duration, startAt: start)
             else { return jump(to: index, startAt: start) }
         return true
+    }
+
+    private func transitionUnified(to index: Int, duration: Double, startAt: Double = 0) -> Bool {
+        guard let unified = equalizedAudio as? UnifiedAudioPlayer,
+              state.queue.indices.contains(index), index != state.index,
+              let track = state.tracks.first(where: { $0.id == state.queue[index] }) else { return false }
+        do {
+            try unified.prepareNext(library.audioSource(track), startingAt: startAt)
+            rememberLongTrackPosition()
+            guard unified.crossfade(seconds: min(duration, unified.duration - unified.position),
+                                    incomingGain: playbackVolume(for: track)) else { return false }
+            segmentLoop = nil
+            state.index = index
+            state.position = startAt
+            countedCurrentPlay = false
+            listenedSeconds = 0
+            previousTick = Date()
+            artwork = loadArtwork(track)
+            persist()
+            publish()
+            return true
+        } catch {
+            DiagnosticLog.shared.record("audio.unified.transition.failed", error: error)
+            return false
+        }
     }
 
     private func crossfade(from outgoing: AVAudioPlayer, to incoming: AVAudioPlayer,
@@ -979,6 +1120,36 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     private func scheduleGaplessIfReady() {
+        if let unified = equalizedAudio as? UnifiedAudioPlayer, preferences.gapless == true,
+           (preferences.crossfadeSeconds ?? 0) == 0, segmentLoop == nil,
+           state.repeatMode != "one", state.repeatMode != "stop", !unified.hasArmedGapless,
+           let index = upcomingIndex, index != state.index,
+           let track = state.tracks.first(where: { $0.id == state.queue[index] }) {
+            let remaining = unified.duration - unified.position
+            if remaining >= 0.06, remaining <= 1.25 {
+                do {
+                    try unified.prepareNext(library.audioSource(track))
+                    _ = unified.armGapless { [weak self, weak unified] in
+                        guard let self, let unified, self.equalizedAudio === unified,
+                              self.state.queue.indices.contains(index), self.state.queue[index] == track.id else { return }
+                        if self.state.queue.indices.contains(self.state.index) {
+                            self.state.longTrackPositions?.removeValue(forKey: self.state.queue[self.state.index])
+                        }
+                        self.segmentLoop = nil
+                        self.state.index = index
+                        self.state.position = 0
+                        unified.setVolume(self.playbackVolume(for: track))
+                        self.countedCurrentPlay = false
+                        self.listenedSeconds = 0
+                        self.previousTick = Date()
+                        self.artwork = self.loadArtwork(track)
+                        self.persist()
+                        self.publish()
+                    }
+                } catch { DiagnosticLog.shared.record("audio.unified.gapless.failed", error: error) }
+            }
+            return
+        }
         guard allowsGapless, scheduledAudio == nil, let outgoing = audio, let incoming = preparedAudio,
               let index = upcomingIndex, index != state.index,
               audioPreparation?.id == state.queue[index],
@@ -1037,18 +1208,24 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         audioPreparationQueue.async { [weak self] in
             autoreleasepool {
             let player = try? library.makeAudioPlayer(track)
-            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.audioPreparation?.token == token, self.playing,
                       self.upcomingTrackId == id, let player else { return }
-                if let image { self.preparedArtwork = (id, image) }
                 if player.prepareToPlay() { self.preparedAudio = player }
+            }
+            if track.coverUrl != nil, let image = UIImage(contentsOfFile: library.coverURL(id).path) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.audioPreparation?.token == token,
+                          self.upcomingTrackId == id else { return }
+                    self.preparedArtwork = (id, image)
+                }
             }
             }
         }
     }
 
     func pause() {
+        userPaused = true
         stopCrossfade()
         cancelScheduledAudio()
         disconnectedHeadphones.removeAll()
@@ -1107,8 +1284,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         if flag {
             if let track = current { state.longTrackPositions?.removeValue(forKey: track.id) }
             if let loop = segmentLoop { seek(loop.start); resume(); return }
-            if state.repeatMode == "one" { jump(to: state.index); return }
-            if state.repeatMode != "stop", let upcomingIndex { jump(to: upcomingIndex); return }
+            if state.repeatMode == "one", jump(to: state.index, startPlaybackOverride: true) { return }
+            if state.repeatMode != "stop", let upcomingIndex {
+                if jump(to: upcomingIndex, startPlaybackOverride: true) { return }
+            }
         }
         audio = nil
         equalizedAudio = nil
@@ -1116,12 +1295,16 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         stopTimer()
         countedCurrentPlay = false
         listenedSeconds = 0
-        if !flag { message = "La lecture du morceau a été interrompue par une erreur audio." }
+        if !flag {
+            DiagnosticLog.shared.record("playback.decode.failed")
+            message = "La lecture du morceau a été interrompue par une erreur audio."
+        }
         persist()
         publish()
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        DiagnosticLog.shared.record("playback.decode.error", error: error)
         audioPlayerDidFinishPlaying(player, successfully: false)
     }
 
@@ -1137,7 +1320,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                 self.scheduleGaplessIfReady()
                 self.beginCrossfadeIfReady()
             }
-            if Date().timeIntervalSince(self.lastSave) >= 5 { self.persist() }
             self.progress?(self.position)
         }
         timer = next
@@ -1164,7 +1346,6 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         state.listening?[track.id] = stats
         if elapsed > 0 { recordDailyListening(track.id, at: now, seconds: elapsed, counted: reachedThreshold) }
         if reachedThreshold {
-            persist()
             changed?()
         }
     }
@@ -1260,11 +1441,13 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             switch type {
             case .began:
+                DiagnosticLog.shared.record("audio.interruption.began")
                 // iOS may have stopped the hardware before delivering this notification.
                 let wasPlaying = self.timer != nil
                 self.pause()
                 self.resumeAfterInterruption = wasPlaying
             case .ended:
+                DiagnosticLog.shared.record("audio.interruption.ended")
                 let options = AVAudioSession.InterruptionOptions(rawValue: values?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 if self.resumeAfterInterruption, options.contains(.shouldResume) { self.resume() }
                 self.resumeAfterInterruption = false
@@ -1276,6 +1459,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     @objc private func routeChanged(_ notification: Notification) {
         guard let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        DiagnosticLog.shared.record("audio.route.\(raw)")
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs

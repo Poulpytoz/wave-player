@@ -1,4 +1,5 @@
 import UIKit
+import MediaPlayer
 import UniformTypeIdentifiers
 import WebKit
 
@@ -28,10 +29,14 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+        DiagnosticLog.shared.record("app.launch version=\(version) build=\(build)")
         let window = UIWindow(frame: UIScreen.main.bounds)
         do {
             window.rootViewController = WaveController(player: try LocalPlayer(library: LocalLibrary()))
         } catch {
+            DiagnosticLog.shared.record("library.open.failed", error: error)
             let controller = UIViewController()
             let label = UILabel()
             label.text = "Impossible d’ouvrir la bibliothèque Wave. Fermez puis rouvrez l’application."
@@ -56,9 +61,13 @@ final class WaveApp: UIResponder, UIApplicationDelegate {
 private final class WaveController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private let player: LocalPlayer
     private var web: WKWebView!
+    private let systemVolume = MPVolumeView(frame: .zero)
+      private var settingsBackGesture: UIScreenEdgePanGestureRecognizer?
     private var ready = false
     private var openPlayerOnNextSnapshot = false
     private var importing = false
+    private var activeImport: ImportCancellation?
+    private var pendingImportSession: ImportSession?
     private var rescanning = false
     private var restoringBackup = false
     private var sentLibrary: LibrarySnapshot?
@@ -66,6 +75,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private var sentListening: [String: LocalListeningStats]?
     private var selectionRequest: Int?
     private var manualSelection: UUID?
+    private var pendingSkipIndex: Int?
     private lazy var backupExcluded = player.library.backupExcluded
     private lazy var waveMP3BackupExcluded = player.library.waveMP3BackupExcluded
     private var waveformPauseUntil = Date.distantPast
@@ -97,6 +107,11 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     init(player: LocalPlayer) {
         self.player = player
         super.init(nibName: nil, bundle: nil)
+        do { pendingImportSession = try player.library.loadImportSession() }
+        catch {
+            DiagnosticLog.shared.record("import.session.read.failed", error: error)
+            backupStatus = "Impossible de lire la session d'import précédente."
+        }
         importedWaveforms = Set(UserDefaults.standard.stringArray(forKey: Self.waveformBacklogKey) ?? [])
         waveformQueue.maxConcurrentOperationCount = 1
         waveformQueue.qualityOfService = .utility
@@ -125,9 +140,14 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         backGesture.edges = .left
         backGesture.cancelsTouchesInView = false
         backGesture.delegate = self
+          backGesture.isEnabled = false
+          settingsBackGesture = backGesture
         view.addGestureRecognizer(backGesture)
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
+        systemVolume.showsRouteButton = false
+        systemVolume.isHidden = true
+        web.addSubview(systemVolume)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: safe.topAnchor), web.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
@@ -152,12 +172,15 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        DiagnosticLog.shared.record("webview.process.terminated")
+        systemVolume.isHidden = true
         ready = false
         sentLibrary = nil
         sentQueue = nil
         sentListening = nil
         selectionRequest = nil
         manualSelection = nil
+        pendingSkipIndex = nil
         requestedWaveformId = nil
         deliveredWaveformId = nil
         pauseWaveformPreparation()
@@ -188,8 +211,32 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             prepareUpcomingWaveform()
         case "import": showPicker(folders: false)
         case "importFolder": showPicker(folders: true)
+        case "scanFolders": scanRegisteredFolders()
+        case "resumeImport":
+            guard !importing, !restoringBackup, let session = pendingImportSession else { return }
+            guard let urls = session.resolve(waveMP3: player.library.waveMP3) else {
+                backupStatus = "Dossier d'import indisponible. Abandonne cette session puis sélectionne de nouveau le dossier."
+                sendState()
+                return
+            }
+            runImport(urls, session: session) { [weak self] in self?.importAudio([]) }
+        case "abandonImport":
+            guard !importing, let session = pendingImportSession else { return }
+            do {
+                try player.library.discardImportSession()
+                if pendingImportSession?.id == session.id { pendingImportSession = nil }
+                backupStatus = "Session d'import abandonnée. Les titres déjà enregistrés restent dans la bibliothèque."
+            } catch {
+                DiagnosticLog.shared.record("import.session.delete.failed", error: error)
+                backupStatus = "Impossible d'abandonner la session d'import."
+            }
+            sendState()
+        case "cancelImport":
+            guard !restoringBackup else { return }
+            activeImport?.cancel()
+            pendingAudio.removeAll()
         case "indexWaveMP3":
-            guard !importing, !restoringBackup else { return }
+            guard !importing, !restoringBackup, pendingImportSession == nil else { return }
             do {
                 try player.library.ensureWaveMP3Directory()
                 importAudio([player.library.waveMP3])
@@ -209,12 +256,21 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "exportPreferences": exportPreferences()
         case "importPreferences": importPreferences()
         case "exportLibrary": exportBackup(player.libraryBackup(), filename: "WavePlayer-Bibliotheque.json")
-        case "excludeWaveBackup":
+        case "prepareLegacyRollback":
             do {
-                try player.library.setBackupExcluded(data["enabled"] as? Bool == true)
-                backupExcluded = player.library.backupExcluded
-                backupStatus = backupExcluded ? "Dossier Wave exclu de la sauvegarde iCloud." : "Dossier Wave inclus dans la sauvegarde iCloud."
-            } catch { backupStatus = "Impossible de modifier l’exclusion de sauvegarde." }
+                try player.prepareLegacyRollback()
+                backupStatus = "Index compatible avec l'ancienne IPA préparé. Installe l'ancienne version sans supprimer l'application."
+            } catch {
+                DiagnosticLog.shared.record("library.rollback.failed", error: error)
+                backupStatus = "Impossible de préparer le retour à l'ancienne IPA."
+            }
+            sendState()
+        case "exportDiagnostics": exportDiagnostics()
+        case "readDiagnostics": sendDiagnostics()
+        case "clearDiagnostics":
+            DiagnosticLog.shared.clear()
+            sendDiagnostics()
+            backupStatus = "Journal de diagnostic effacé."
             sendState()
         case "excludeWaveMP3Backup":
             do {
@@ -228,7 +284,9 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         case "saveSearch", "removeSearch", "clearSearch":
             player.updateSearchHistory(data["query"] as? String ?? "", action: action)
         case "play":
+            let playRequestedAt = Date()
             manualSelection = nil
+            pendingSkipIndex = nil
             if let request = data["request"] as? Int {
                 selectionRequest = request
                 delayBackgroundWaveforms()
@@ -249,6 +307,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                         started = false
                     }
                     if started && self.deliveredWaveformId != id { self.loadWaveform(id) }
+                    DiagnosticLog.shared.record(started ? "playback.started" : "playback.failed",
+                        milliseconds: Int(Date().timeIntervalSince(playRequestedAt) * 1000))
                     self.web.evaluateJavaScript("window.wavePlayComplete?.(\(request), \(started))")
                 }
             } else if player.play(id, in: data["queue"] as? [String] ?? [], preserveOrder: data["preserveOrder"] as? Bool == true),
@@ -307,6 +367,22 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             if let mode = data["mode"] as? String { player.setReplayGainMode(mode) }
         case "playbackVolume":
             if let volume = data["volume"] as? Double { player.setPlaybackVolume(Float(volume)) }
+        case "systemVolumeFrame":
+            guard data["visible"] as? Bool == true,
+                  let x = data["x"] as? Double, let y = data["y"] as? Double,
+                  let width = data["width"] as? Double, let height = data["height"] as? Double,
+                  [x, y, width, height].allSatisfy(\.isFinite), width > 0, height > 0 else {
+                systemVolume.isHidden = true
+                break
+            }
+            let frame = CGRect(x: x, y: y, width: width, height: height)
+            systemVolume.frame = frame
+            systemVolume.isHidden = !web.bounds.intersects(frame)
+            if !systemVolume.isHidden && (player.preferences.playbackVolume ?? 1) < 1 {
+                player.setPlaybackVolume(1)
+            }
+        case "settingsBackGesture":
+            settingsBackGesture?.isEnabled = data["enabled"] as? Bool == true
         case "savePlaylist": player.savePlaylist(data["name"] as? String ?? "")
         case "addToPlaylist": player.addToPlaylist(id, playlistId: data["playlistId"] as? String ?? "",
             name: data["name"] as? String ?? "")
@@ -334,26 +410,35 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     private func cancelSelection() {
         manualSelection = nil
+        pendingSkipIndex = nil
         guard let request = selectionRequest else { return }
         selectionRequest = nil
         web.evaluateJavaScript("window.wavePlayComplete?.(\(request), false)")
     }
 
     private func skipTrack(previous: Bool) {
+        let origin = pendingSkipIndex ?? player.state.index
         cancelSelection()
         delayBackgroundWaveforms()
-        guard let id = previous ? player.previousTrackId : player.upcomingTrackId else { return }
+        let queue = player.state.queue
+        guard !queue.isEmpty else { return }
+        let nextIndex = previous ? origin - 1 : origin + 1
+        let target = !previous && nextIndex == queue.count && player.state.repeatMode == "all" ? 0 : nextIndex
+        guard queue.indices.contains(target) else { return }
+        let id = queue[target]
         if player.hasPreparedAudio(for: id) {
-            if previous { player.previous() } else { player.next() }
+            player.skipTrack(to: target, prepared: PreparedSelection(id: id, audio: nil, equalized: nil, image: nil))
             return
         }
         let token = UUID()
         manualSelection = token
+        pendingSkipIndex = target
         player.prepareSelection(id) { [weak self] prepared in
             guard let self, self.manualSelection == token else { return }
             self.manualSelection = nil
-            guard id == (previous ? self.player.previousTrackId : self.player.upcomingTrackId) else { return }
-            if let prepared { self.player.skipTrack(previous: previous, prepared: prepared) }
+            self.pendingSkipIndex = nil
+            guard self.player.state.queue.indices.contains(target), self.player.state.queue[target] == id else { return }
+            if let prepared { self.player.skipTrack(to: target, prepared: prepared) }
             else { self.player.reportUnavailableTrack(id) }
         }
     }
@@ -457,6 +542,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         guard waveformRequest?.id != id, let track = player.state.tracks.first(where: { $0.id == id }) else { return }
         waveformQueue.cancelAllOperations()
         let token = UUID()
+        let waveformStartedAt = Date()
         waveformRequest = (id, token, background)
         let library = player.library
         let operation = BlockOperation()
@@ -469,6 +555,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 guard let self, self.ready, self.waveformRequest?.token == token else { return }
                 self.waveformRequest = nil
                 let result = WaveformResult(id: id, peaks: peaks)
+                if self.requestedWaveformId == id {
+                    DiagnosticLog.shared.record(peaks == nil ? "waveform.failed" : "waveform.ready",
+                        milliseconds: Int(Date().timeIntervalSince(waveformStartedAt) * 1000))
+                }
                 self.importedWaveforms.remove(id)
                 if self.requestedWaveformId == id || self.player.upcomingTrackId == id {
                     self.recentWaveforms.removeAll { $0.id == id }
@@ -481,7 +571,10 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                 let batchAdvanced = self.pendingWaveformIds.remove(id) != nil
                 if batchAdvanced {
                     self.waveformBatch?.completed += 1
-                    if peaks == nil { self.waveformBatch?.failed += 1 }
+                    if peaks == nil {
+                        self.waveformBatch?.failed += 1
+                        DiagnosticLog.shared.record("waveform.failed")
+                    }
                 }
                 self.prepareUpcomingWaveform()
                 if batchAdvanced { self.sendWaveformBatch() }
@@ -507,7 +600,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     }
 
     private func showPicker(folders: Bool) {
-        guard !importing, !restoringBackup, presentedViewController == nil else { return }
+        guard !importing, !restoringBackup, pendingImportSession == nil,
+              presentedViewController == nil else { return }
         let types = Set(LocalLibrary.formats.compactMap { UTType(filenameExtension: $0, conformingTo: .audio) })
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : Array(types.union([.audio])), asCopy: false)
         picker.allowsMultipleSelection = true
@@ -527,6 +621,27 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
     private func exportPreferences() {
         exportBackup(PreferencesBackup(version: 1, settings: player.preferences, equalizer: player.equalizer),
             filename: "WavePlayer-Reglages.json")
+    }
+
+    private func exportDiagnostics() {
+        guard presentedViewController == nil else { return }
+        guard let url = DiagnosticLog.shared.export() else {
+            showPreferencesNotice("Aucun journal de diagnostic disponible.")
+            return
+        }
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = view
+        share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
+        present(share, animated: true)
+    }
+
+    private func sendDiagnostics() {
+        let storage = player.library.storageDiagnostic(visibleTrackCount: player.state.tracks.count)
+        let contents = storage + "\n\n" + DiagnosticLog.shared.recent()
+        guard let data = try? JSONEncoder().encode(contents),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.waveDiagnostics?.(\(json))", completionHandler: nil)
     }
 
     private func exportBackup<T: Encodable>(_ backup: T, filename: String) {
@@ -552,7 +667,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         let matches = player.state.tracks.filter { requested.contains($0.id) }.map(\.id)
         guard !matches.isEmpty, presentedViewController == nil else { return }
         let alert = UIAlertController(title: "Supprimer \(matches.count) morceau(x) ?",
-            message: "Les copies locales et leurs signets seront supprimés de Wave Player. Les fichiers sources restent dans Fichiers.",
+            message: "Les morceaux seront retirés de la bibliothèque. Les fichiers audio d’origine restent sur l'iPhone.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
         alert.addAction(UIAlertAction(title: "Supprimer", style: .destructive) { [weak self] _ in
@@ -639,6 +754,7 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
                     }
                 }
                 self.backupStatus = settings != nil ? "Réglages importés." : (failure ?? "Fichier de sauvegarde Wave Player invalide ou incompatible.")
+                if settings == nil { DiagnosticLog.shared.record("backup.read.failed") }
                 self.sendState()
                 self.importAudio([])
             }
@@ -710,22 +826,68 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
 
     func importAudio(_ urls: [URL]) {
         pendingAudio.append(contentsOf: urls)
-        guard !importing, !restoringBackup, !pendingAudio.isEmpty else { return }
+        guard !importing, !restoringBackup, pendingImportSession == nil, !pendingAudio.isEmpty else { return }
         let batch = pendingAudio
         pendingAudio.removeAll()
         runImport(batch) { [weak self] in self?.importAudio([]) }
     }
 
-    private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil, completion: @escaping () -> Void) {
+    private func scanRegisteredFolders() {
+        guard !importing, !restoringBackup, pendingImportSession == nil else { return }
+        let folders = player.state.importedFolders ?? []
+        let missing = Set(folders.filter { folder in
+            folder.isWaveMP3 != true && folder.resolve() == nil
+        }.map(\.name))
+        player.markFoldersUnavailable(missing)
+        let urls = folders.compactMap { folder -> URL? in
+            folder.isWaveMP3 == true ? player.library.waveMP3 : folder.resolve()
+        }
+        if !missing.isEmpty {
+            backupStatus = "\(missing.count) dossier(s) indisponible(s) : leurs titres restent dans la bibliothèque."
+            sendState()
+        }
+        guard !urls.isEmpty else { return }
+        runImport(urls, incremental: true) { [weak self] in self?.importAudio([]) }
+    }
+
+    private func runImport(_ batch: [URL], filter: BackupImportFilter? = nil,
+                           session resumedSession: ImportSession? = nil, incremental: Bool = false,
+                           completion: @escaping () -> Void) {
+        var session = resumedSession
+        if filter == nil && session == nil {
+            do {
+                session = try player.library.beginImportSession(batch, incremental: incremental)
+                pendingImportSession = session
+            } catch {
+                DiagnosticLog.shared.record("import.session.save.failed", error: error)
+                backupStatus = "Import possible, mais la reprise après fermeture n'est pas disponible pour cette source."
+                sendState()
+            }
+        }
+        let started = Date()
+        DiagnosticLog.shared.record("import.started")
+        let cancellation = ImportCancellation()
+        activeImport = cancellation
         importing = true
         sendState()
         let library = player.library
         let existing = player.state.tracks
         let existingFolders = player.state.importedFolders ?? []
+        let currentSession = session
+        let scanning = incremental || currentSession?.incremental == true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var saved = 0
             var saveFailures: [String] = []
-            let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders, filter: filter) { tracks, folders in
+            let result = library.importDocuments(batch, existing: existing, existingFolders: existingFolders,
+                filter: filter, session: currentSession, incremental: scanning,
+                cancellation: cancellation, progress: { [weak self] status in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.activeImport === cancellation,
+                              let data = try? JSONEncoder().encode(status),
+                              let json = String(data: data, encoding: .utf8) else { return }
+                        self.web.evaluateJavaScript("window.waveImportProgress?.(\(json))")
+                    }
+                }) { tracks, folders in
                 let committed = DispatchQueue.main.sync { [weak self] () -> Set<String> in
                     guard let self else { return [] }
                     self.player.addImports(tracks, failures: [], folders: folders)
@@ -738,14 +900,46 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             }
             let previouslySaved = saved
             let failures = result.failures + saveFailures
+            DiagnosticLog.shared.record(failures.isEmpty ? "import.completed" : "import.completed.with-errors",
+                milliseconds: Int(Date().timeIntervalSince(started) * 1000))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.activeImport = nil
                 self.importing = false
-                self.player.addImports(result.tracks, failures: failures,
-                    folders: result.folders, previouslySaved: previouslySaved)
+                let committed = self.player.addImports(result.tracks, failures: failures,
+                    folders: result.folders, previouslySaved: previouslySaved, cancelled: cancellation.isCancelled,
+                    updated: result.updated, moved: result.moved, missing: result.missing)
+                if committed {
+                    let oldById = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+                    let changed = Set((result.updated + result.moved.map(\.track)).compactMap { track -> String? in
+                        guard let old = oldById[track.id],
+                              old.size != track.size || old.sourceModifiedAt != track.sourceModifiedAt else { return nil }
+                        return track.id
+                    })
+                    if !changed.isEmpty {
+                        self.recentWaveforms.removeAll { changed.contains($0.id) }
+                        if let active = self.waveformRequest?.id, changed.contains(active) {
+                            self.waveformQueue.cancelAllOperations()
+                            self.waveformRequest = nil
+                        }
+                        if let current = self.requestedWaveformId, changed.contains(current) {
+                            self.deliveredWaveformId = nil
+                            self.deliverWaveform(WaveformResult(id: current, peaks: nil))
+                            self.deliveredWaveformId = nil
+                            self.scheduleWaveform(current, priority: true)
+                        }
+                    }
+                }
+                if let currentSession, committed, !cancellation.isCancelled, failures.isEmpty {
+                    do {
+                        try library.discardImportSession()
+                        if self.pendingImportSession?.id == currentSession.id { self.pendingImportSession = nil }
+                    } catch { DiagnosticLog.shared.record("import.session.delete.failed", error: error) }
+                }
                 let accepted = Set(self.player.state.tracks.map(\.id))
                 self.importedWaveforms.formUnion(result.tracks.map(\.id).filter { accepted.contains($0) })
                 self.prepareUpcomingWaveform()
+                self.sendState()
                 completion()
             }
         }
@@ -771,7 +965,8 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
             repeatMode: state.repeatMode ?? "off", shuffle: state.shuffle ?? false, canAdvance: player.canAdvance,
             preferences: player.preferences,
             equalizer: player.equalizer,
-            importing: importing, message: importing ? "Import en cours…" : player.message)
+            importing: importing, recoverableImport: pendingImportSession != nil,
+            message: importing ? "Import en cours…" : player.message)
         guard let json = try? JSONEncoder().encode(snapshot),
               let string = String(data: json, encoding: .utf8) else { return }
         openPlayerOnNextSnapshot = false
@@ -825,6 +1020,7 @@ private struct Snapshot: Encodable {
     let preferences: LocalPreferences
     let equalizer: LocalEqualizer
     let importing: Bool
+    let recoverableImport: Bool
     let message: String
 }
 
@@ -835,7 +1031,12 @@ private struct WaveformResult: Encodable {
 
 private final class WaveAssets: NSObject, WKURLSchemeHandler {
     let library: LocalLibrary
-    init(library: LocalLibrary) { self.library = library }
+    private let coverCache = NSCache<NSString, NSData>()
+    init(library: LocalLibrary) {
+        self.library = library
+        coverCache.countLimit = 32
+        coverCache.totalCostLimit = 8 * 1024 * 1024
+    }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, url.host == "local", task.request.httpMethod == "GET" else {
@@ -854,10 +1055,15 @@ private final class WaveAssets: NSObject, WKURLSchemeHandler {
         } else {
             file = nil
         }
-        guard let file, let data = try? Data(contentsOf: file) else {
+        let isCover = parts.count == 2 && parts[0] == "cover"
+        let key = url.absoluteString as NSString
+        let cached = isCover ? coverCache.object(forKey: key).map { $0 as Data } : nil
+        guard let file, let data = cached
+            ?? (try? Data(contentsOf: file)) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
+        if isCover { coverCache.setObject(data as NSData, forKey: key, cost: data.count) }
         let types = ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
                      "css": "text/css; charset=utf-8", "jpg": "image/jpeg"]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
