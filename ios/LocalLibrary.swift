@@ -819,7 +819,8 @@ struct LocalLibrary {
             }
             offset += Int64(buffer.frameLength)
         }
-        guard offset == length, !isCancelled() else { throw CancellationError() }
+        if isCancelled() { throw CancellationError() }
+        guard offset == length else { throw ImportError.unsupported }
         var peaks = (0..<barCount).map { index in
             counts[index] > 0 ? Float(sqrt(energy[index] / Double(counts[index]))) : 0
         }
