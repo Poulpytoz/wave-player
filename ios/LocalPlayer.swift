@@ -5,7 +5,7 @@ import UIKit
 struct PreparedSelection {
     let id: String
     let audio: AVAudioPlayer?
-    let equalized: EqualizedAudioPlayer?
+    let equalized: (any EngineAudioPlaying)?
     let image: UIImage?
 }
 
@@ -26,7 +26,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     private var preparedArtwork: (id: String, image: UIImage)?
     private var selectedPreparation: PreparedSelection?
     private var selectionPreparation: BlockOperation?
-    private var equalizedAudio: EqualizedAudioPlayer?
+    private var equalizedAudio: (any EngineAudioPlaying)?
     private var resumeAfterInterruption = false
     private var disconnectedHeadphones: Set<String> = []
     private static let headphonePorts: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP]
@@ -504,6 +504,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         case "manualCrossfade": settings.manualCrossfade = enabled
         case "hideShortTracks": settings.hideShortTracks = enabled
         case "gapless": settings.gapless = enabled
+        case "experimentalUnifiedAudio": settings.experimentalUnifiedAudio = enabled
         default: return
         }
         applyPreferences(settings)
@@ -603,6 +604,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         guard let track = state.tracks.first(where: { $0.id == id }) else { completion(nil); return }
         let library = self.library
         let settings = equalizer
+        let experimental = preferences.experimentalUnifiedAudio == true
         selectionPreparation?.cancel()
         selectionPreparationQueue.maxConcurrentOperationCount = 1
         selectionPreparationQueue.qualityOfService = .userInitiated
@@ -611,7 +613,9 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
             autoreleasepool {
-            let equalized = settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil
+            let equalized: (any EngineAudioPlaying)? = (experimental
+                ? (try? UnifiedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil)
+                ?? (settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil)
             guard !operation.isCancelled else { return }
             let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
             // Artwork is loaded after playback starts; it must not delay a selected track.
@@ -891,10 +895,12 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             if session.category != .playback { try session.setCategory(.playback) }
             try session.setActive(true)
             var fallback = false
-            if equalizer.enabled, audio == nil {
+            if (equalizer.enabled || preferences.experimentalUnifiedAudio == true), audio == nil {
                 do {
                     if equalizedAudio == nil {
-                        let player = try selectedPreparation?.equalized
+                        let player: any EngineAudioPlaying = try selectedPreparation?.equalized
+                            ?? (preferences.experimentalUnifiedAudio == true
+                                ? (try? UnifiedAudioPlayer(source: library.audioSource(track), settings: equalizer)) : nil)
                             ?? EqualizedAudioPlayer(source: library.audioSource(track), settings: equalizer)
                         player.configure(equalizer)
                         player.finished = { [weak self, weak player] in
