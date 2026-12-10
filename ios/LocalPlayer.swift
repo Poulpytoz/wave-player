@@ -1106,6 +1106,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
                         self.segmentLoop = nil
                         self.state.index = index
                         self.state.position = 0
+                        unified.setVolume(self.playbackVolume(for: track))
                         self.countedCurrentPlay = false
                         self.listenedSeconds = 0
                         self.previousTick = Date()
