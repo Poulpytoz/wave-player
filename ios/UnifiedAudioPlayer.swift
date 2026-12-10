@@ -20,19 +20,24 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
     private var active = 0
     private var source: AudioSourceAccess
     private var file: AVAudioFile
-    private var next: (source: AudioSourceAccess, file: AVAudioFile)?
+    private var next: (source: AudioSourceAccess, file: AVAudioFile, startFrame: AVAudioFramePosition)?
     private var fadingSource: AudioSourceAccess?
     private var fadeTimer: Timer?
     private var startFrame: AVAudioFramePosition = 0
     private var generation = UUID()
+    private var timelineOffset: AVAudioFramePosition = 0
+    private var gapless: (source: AudioSourceAccess, file: AVAudioFile, startFrame: AVAudioFramePosition,
+                          outgoingToken: UUID, onTransition: () -> Void)?
     var finished: (() -> Void)?
+    var hasArmedGapless: Bool { gapless != nil }
 
     var playing: Bool { nodes[active].isPlaying && engine.isRunning }
     var duration: Double { Double(file.length) / file.processingFormat.sampleRate }
     var position: Double {
         let node = nodes[active]
         let frame = node.isPlaying ? (node.lastRenderTime.flatMap { node.playerTime(forNodeTime: $0)?.sampleTime } ?? 0) : 0
-        return min(duration, Double(startFrame + max(0, frame)) / file.processingFormat.sampleRate)
+        let elapsed = Double(max(0, frame - timelineOffset)) / nodes[active].outputFormat(forBus: 0).sampleRate
+        return min(duration, Double(startFrame) / file.processingFormat.sampleRate + elapsed)
     }
 
     init(source: AudioSourceAccess, settings: LocalEqualizer) throws {
@@ -75,7 +80,7 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
         limiter.bypass = settings.limiter != true
     }
 
-    func setVolume(_ volume: Float) { engine.mainMixerNode.outputVolume = volume }
+    func setVolume(_ volume: Float) { nodes[active].volume = volume }
 
     func play(from seconds: Double) throws {
         stop(at: seconds)
@@ -87,25 +92,61 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
         node.scheduleSegment(file, startingFrame: startFrame, frameCount: AVAudioFrameCount(remaining), at: nil,
                              completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == token else { return }
-                self.stop(at: self.duration)
-                self.finished?()
+                self?.complete(token)
             }
         }
         node.play()
     }
 
-    func prepareNext(_ source: AudioSourceAccess) throws {
+    private func complete(_ token: UUID) {
+        if let scheduled = gapless, scheduled.outgoingToken == token {
+            gapless = nil
+            timelineOffset += AVAudioFramePosition(Double(file.length - startFrame) /
+                file.processingFormat.sampleRate * nodes[active].outputFormat(forBus: 0).sampleRate)
+            source = scheduled.source
+            file = scheduled.file
+            startFrame = scheduled.startFrame
+            scheduled.onTransition()
+        } else if generation == token {
+            stop(at: duration)
+            finished?()
+        }
+    }
+
+    func prepareNext(_ source: AudioSourceAccess, startingAt seconds: Double = 0) throws {
         let file = try AVAudioFile(forReading: source.url)
         guard file.length > 0, file.length <= Int64(UInt32.max),
               (1...2).contains(file.processingFormat.channelCount) else { throw CocoaError(.fileReadUnsupportedScheme) }
-        next = (source, file)
+        let frame = min(file.length - 1, AVAudioFramePosition(max(0, seconds) * file.processingFormat.sampleRate))
+        next = (source, file, frame)
+    }
+
+    /// Queue the next file on the same node so AVAudioEngine renders it immediately
+    /// after the current segment, including when EQ and the limiter are enabled.
+    @discardableResult
+    func armGapless(onTransition: @escaping () -> Void) -> Bool {
+        guard playing, gapless == nil, let next else { return false }
+        let outgoingToken = generation
+        let incomingToken = UUID()
+        generation = incomingToken
+        gapless = (next.source, next.file, next.startFrame, outgoingToken, onTransition)
+        let node = nodes[active]
+        node.scheduleSegment(next.file, startingFrame: next.startFrame,
+                             frameCount: AVAudioFrameCount(next.file.length - next.startFrame), at: nil,
+                             completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.complete(incomingToken) }
+        }
+        self.next = nil
+        return true
     }
 
     /// Begin an overlap. The caller advances its queue when this returns true.
     @discardableResult
     func crossfade(seconds: Double, incomingGain: Float) -> Bool {
-        guard playing, let next, seconds > 0 else { return false }
+        guard playing, gapless == nil, let next, seconds > 0 else { return false }
+        let overlap = min(seconds, Double(next.file.length - next.startFrame) /
+                          next.file.processingFormat.sampleRate / 2)
+        guard overlap > 0.05 else { return false }
         let outgoing = nodes[active]
         let incomingIndex = 1 - active
         let incoming = nodes[incomingIndex]
@@ -113,12 +154,11 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
         incoming.volume = 0
         generation = UUID() // The outgoing completion must not advance twice.
         let token = generation
-        incoming.scheduleSegment(next.file, startingFrame: 0, frameCount: AVAudioFrameCount(next.file.length), at: nil,
+        incoming.scheduleSegment(next.file, startingFrame: next.startFrame,
+                                 frameCount: AVAudioFrameCount(next.file.length - next.startFrame), at: nil,
                                  completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == token else { return }
-                self.stop(at: self.duration)
-                self.finished?()
+                self?.complete(token)
             }
         }
         incoming.play()
@@ -127,13 +167,14 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
         file = next.file
         self.next = nil
         active = incomingIndex
-        startFrame = 0
+        startFrame = next.startFrame
+        timelineOffset = 0
         fadeTimer?.invalidate()
         let start = Date()
         let oldGain = outgoing.volume
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self, weak outgoing, weak incoming] timer in
             guard let self, let outgoing, let incoming, self.generation == token else { timer.invalidate(); return }
-            let fraction = min(1, Date().timeIntervalSince(start) / seconds)
+            let fraction = min(1, Date().timeIntervalSince(start) / overlap)
             outgoing.volume = oldGain * Float(1 - fraction)
             incoming.volume = incomingGain * Float(fraction)
             if fraction >= 1 {
@@ -152,7 +193,11 @@ final class UnifiedAudioPlayer: EngineAudioPlaying {
         generation = UUID()
         fadeTimer?.invalidate()
         fadeTimer = nil
+        gapless = nil
+        timelineOffset = 0
+        let gain = nodes[active].volume
         nodes.forEach { $0.stop(); $0.volume = 1 }
+        nodes[active].volume = gain
         engine.stop()
         next = nil
         fadingSource = nil
