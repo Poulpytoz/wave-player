@@ -608,8 +608,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
             let equalized = settings.enabled ? (try? EqualizedAudioPlayer(source: library.audioSource(track), settings: settings)) : nil
             guard !operation.isCancelled else { return }
             let audio = equalized == nil ? (try? library.makeAudioPlayer(track)) : nil
-            let image = track.coverUrl == nil ? nil : UIImage(contentsOfFile: library.coverURL(id).path)
-            let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: image) : nil
+            // Artwork is loaded after playback starts; it must not delay a selected track.
+            let selection = audio != nil || equalized != nil ? PreparedSelection(id: id, audio: audio, equalized: equalized, image: nil) : nil
             DispatchQueue.main.async {
                 guard !operation.isCancelled else { return }
                 completion(selection)
