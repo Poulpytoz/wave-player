@@ -23,3 +23,23 @@ Switch the experimental setting off and reopen the current track in the existing
 ## Current validation boundary
 
 Windows checks cover TypeScript and the web bundle. GitHub Actions compiles the native IPA on macOS. Listening, route changes, timing and concurrent audio features require the iPhone. A successful build alone does not validate this engine design.
+
+
+## Experimental implementation on `phase9/unified-audio`
+
+The two-deck `UnifiedAudioPlayer` shares a mixer, EQ and limiter. It is selected only when **Tester le moteur audio expérimental** is enabled in Audio settings; the setting is off by default. It queues the next local file on the same player node for Gapless, or uses the second player node with an overlap timer for Crossfade. The existing playback implementation remains the fallback if the experimental engine fails to open a file; the diagnostic log records the failure.
+
+Switching the setting reopens the current track at its position with the selected backend. Turning it off is the immediate runtime rollback. Both branches retain the same bundle identifier and local library. No source audio file or library schema is changed by this experiment.
+
+### Real iPhone gate before promoting the engine
+
+- Install the test IPA over the existing app; export the library first. Keep the prior IPA.
+- With the setting off, confirm playback, pause, lock screen, background, seek, shuffle history, EQ, ReplayGain and normal Gapless/Crossfade.
+- Enable the experimental setting during playback. Confirm the track continues from approximately the same position; then repeat while paused.
+- Test short and long MP3s, mono and stereo, varied sample rates, corrupted or unavailable files, 50 rapid skips and a 2-hour continuous session.
+- Test EQ + ReplayGain + limiter with Gapless enabled. Listen at each boundary and check the displayed track, elapsed time and queue.
+- Test EQ + ReplayGain + limiter with 2-second and 8-second Crossfade, manual Previous/Next fades and shuffle.
+- Test wired and Bluetooth headphones, disconnect/reconnect, calls, Siri and lock-screen media controls. Confirm no unintended speaker resume.
+- Export diagnostics after any failure. Turn the experimental setting off and verify the current track and position remain available with the old backend.
+
+An IPA build validates syntax and packaging, not audio timing, audible gaps, battery use or route behavior. Keep the experimental backend off by default until the device checks and before/after timing measurements pass.
