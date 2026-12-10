@@ -512,6 +512,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
 
     func applyPreferences(_ imported: LocalPreferences) {
         var settings = imported
+        let engineChanged = settings.experimentalUnifiedAudio != preferences.experimentalUnifiedAudio
         if let percentage = settings.countedAfterPercent, ![25, 50, 75, 90].contains(percentage) {
             settings.countedAfterPercent = nil
         }
@@ -526,7 +527,19 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         }
         if (settings.crossfadeSeconds ?? 0) == 0 { stopCrossfade() }
         if !settings.resumeHeadphones { disconnectedHeadphones.removeAll() }
+        let wasPlaying = engineChanged && playing
+        let savedPosition = engineChanged ? position : 0
+        if engineChanged {
+            stopCrossfade()
+            cancelScheduledAudio()
+            equalizedAudio?.stop(at: savedPosition)
+            equalizedAudio = nil
+            audio?.stop()
+            audio = nil
+            state.position = savedPosition
+        }
         state.preferences = settings
+        if wasPlaying { resume(); return }
         if let track = current {
             let volume = playbackVolume(for: track)
             if fadingAudio == nil { audio?.volume = volume }
