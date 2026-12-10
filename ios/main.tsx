@@ -991,13 +991,6 @@ function Wave() {
           <input type="checkbox" checked={state.waveMP3BackupExcluded ?? false} onChange={event =>
             send('excludeWaveMP3Backup', { enabled: event.target.checked })} />
         </label>
-        <label>
-          <span>Exclure les données locales de Wave de la sauvegarde iCloud
-            <small>Bibliothèque, pochettes, waveforms et anciennes copies internes.</small>
-          </span>
-          <input type="checkbox" checked={state.backupExcluded ?? false} onChange={event =>
-            send('excludeWaveBackup', { enabled: event.target.checked })} />
-        </label>
         <div className="offline-storage">
           <p>{state.tracks.length} titres · {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 })
             .format(audioSize / (audioSize >= 1e9 ? 1e9 : 1e6))} {audioSize >= 1e9 ? 'Go' : 'Mo'} d’audio indexé</p>
