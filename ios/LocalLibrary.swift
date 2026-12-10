@@ -261,6 +261,8 @@ struct LocalLibrary {
         waveMP3 = documents.appendingPathComponent("WaveMP3", isDirectory: true)
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        // Keep the database, favorites and playlists eligible for iCloud backup.
+        if backupExcluded { try setBackupExcluded(false, for: root) }
         try? ensureWaveMP3Directory()
     }
 
@@ -341,6 +343,7 @@ struct LocalLibrary {
     }
 
     func setBackupExcluded(_ excluded: Bool) throws {
+        guard !excluded else { throw CocoaError(.fileWriteNoPermission) }
         try setBackupExcluded(excluded, for: root)
     }
 
@@ -475,6 +478,8 @@ struct LocalLibrary {
     }
 
     func discard(_ track: LocalTrack) {
+        // Legacy imports may contain the only audio copy in Media/<id>.
+        guard track.referencedAudio == true else { return }
         try? FileManager.default.removeItem(at: media.appendingPathComponent(track.id))
     }
 
@@ -509,6 +514,8 @@ struct LocalLibrary {
         let directories = (try? FileManager.default.contentsOfDirectory(at: media, includingPropertiesForKeys: nil)) ?? []
         for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil
             && !known.contains(directory.lastPathComponent) {
+            // Preserve unindexed legacy directories that can contain original audio.
+            guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("source.json").path) else { continue }
             try? FileManager.default.removeItem(at: directory)
         }
     }
