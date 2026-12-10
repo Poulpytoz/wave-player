@@ -3,7 +3,7 @@ import AudioToolbox
 
 /// Isolated two-deck engine. The existing playback backend remains the default
 /// until real-device transition and route tests have passed.
-final class UnifiedAudioPlayer {
+final class UnifiedAudioPlayer: EngineAudioPlaying {
     private struct Deck {
         let source: AudioSourceAccess
         let file: AVAudioFile
