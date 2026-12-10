@@ -845,7 +845,8 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     @discardableResult
-    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true, rollbackState: LocalIndex? = nil) -> Bool {
+    func jump(to index: Int, startAt: Double = 0, rememberCurrent: Bool = true,
+              rollbackState: LocalIndex? = nil, startPlaybackOverride: Bool? = nil) -> Bool {
         guard state.queue.indices.contains(index) else { return false }
         if rememberCurrent { rememberLongTrackPosition() }
         let previousState = rollbackState ?? state
@@ -853,7 +854,7 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         let previousEqualized = equalizedAudio
         let previousLoop = segmentLoop
         let previousArtwork = artwork
-        let wasPlaying = playing
+        let wasPlaying = startPlaybackOverride ?? playing
         segmentLoop = nil
         audio = nil
         equalizedAudio = nil
@@ -1180,8 +1181,10 @@ final class LocalPlayer: NSObject, AVAudioPlayerDelegate {
         if flag {
             if let track = current { state.longTrackPositions?.removeValue(forKey: track.id) }
             if let loop = segmentLoop { seek(loop.start); resume(); return }
-            if state.repeatMode == "one" { jump(to: state.index); return }
-            if state.repeatMode != "stop", let upcomingIndex { jump(to: upcomingIndex); return }
+            if state.repeatMode == "one", jump(to: state.index, startPlaybackOverride: true) { return }
+            if state.repeatMode != "stop", let upcomingIndex {
+                if jump(to: upcomingIndex, startPlaybackOverride: true) { return }
+            }
         }
         audio = nil
         equalizedAudio = nil
