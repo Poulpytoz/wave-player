@@ -132,6 +132,19 @@ private final class WaveController: UIViewController, WKScriptMessageHandler, WK
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(WaveAssets(library: player.library), forURLScheme: "wave")
         config.userContentController.add(self, name: "wave")
+        let bundle = Bundle.main
+        let appInfo = [
+            "version": bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+            "build": bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: appInfo),
+           let json = String(data: data, encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: "window.waveAppInfo = \(json);",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.isOpaque = false
