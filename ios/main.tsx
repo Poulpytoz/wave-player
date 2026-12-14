@@ -56,6 +56,7 @@ type PlaybackTimings = { title: string; opened?: number; started?: number; wavef
 
 declare global {
   interface Window {
+    waveAppInfo?: { version: string; build: string };
     waveState: (state: Snapshot | PlaybackUpdate) => void;
     waveProgress: (seconds: number) => void;
     waveSeekComplete: (request: number, seconds: number) => void;
@@ -200,6 +201,7 @@ function groupTracks(tracks: Track[]) {
 }
 
 function Wave() {
+  const appInfo = window.waveAppInfo;
   const [state, setState] = useState<Snapshot>();
   const [importProgress, setImportProgress] = useState<ImportProgress>();
   const [position, setPosition] = useState(0);
@@ -841,6 +843,9 @@ function Wave() {
                 <ChevronRight className="offline-settings-chevron" size={16} aria-hidden="true" />
               </button></li>)}
           </ul>
+          {appInfo?.version && <p className="offline-settings-version">
+            Version {appInfo.version}{appInfo.build && ` (build ${appInfo.build})`}
+          </p>}
         </> : <div className="offline-settings">
         {settingsSection === 'statistics' && <ListeningStatistics daily={dailyListening} tracks={tracksById} />}
         {state.message && state.message !== state.backupStatus && <p role="status">{state.message}</p>}
