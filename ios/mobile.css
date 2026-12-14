@@ -247,6 +247,7 @@ body { overflow: auto; }
 .offline-settings-page .offline-settings-header { position: sticky; top: 0; z-index: 1; padding: 8px; border: 1px solid #334463; border-radius: 16px; background: #162135; }
 .offline-settings-header h1 { flex: 1; }
 .offline-settings-menu { display: grid; gap: 8px; }
+.offline-settings-version { margin: 16px 0; color: #b7c4d9; font-size: 13px; text-align: center; }
 .offline-settings-menu button { min-height: 72px; padding: 10px 12px; border: 1px solid #2b3a56; border-radius: 14px; background: #192437; }
 .offline-settings-menu li:nth-child(3n + 2) .offline-collection-icon { color: #dec6ff; background: #393257; }
 .offline-settings-menu li:nth-child(3n) .offline-collection-icon { color: #ade4db; background: #234249; }
